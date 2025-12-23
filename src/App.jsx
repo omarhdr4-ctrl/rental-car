@@ -38,6 +38,9 @@ const [showDocumentForm, setShowDocumentForm] = useState(false);
 const [editingDocument, setEditingDocument] = useState(null);
   const [editingCharge, setEditingCharge] = useState(null);
 const [isLoggedIn, setIsLoggedIn] = useState(false);
+const [selectedAnalyticsCar, setSelectedAnalyticsCar] = useState('all');
+const [selectedAnalyticsYear, setSelectedAnalyticsYear] = useState('all');
+
   // Edit state management
   const [editingReservation, setEditingReservation] = useState(null);
   const [editingClient, setEditingClient] = useState(null);
@@ -66,12 +69,15 @@ const [isLoggedIn, setIsLoggedIn] = useState(false);
   description: '', date: '', amount: 0, carId: '', carName: '', plateNumber: '', remarks: '', category: 'maintenance'
 });
  const [clientFormData, setClientFormData] = useState({
-  clientName: '', phone: '', carName: '', plateNumber: '', startDate: '', startTime: '', endDate: '', endTime: '',
-  totalAmount: 0, advancePayment: 0, fullPayment: false
+  clientName: '', phone: '', ice: '', carName: '', plateNumber: '', startDate: '', startTime: '', endDate: '', endTime: '',
+  totalAmount: 0, advancePayment: 0, fullPayment: false, remarks: ''
 });
 const [carFormData, setCarFormData] = useState({
-  name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline'
+  name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline', photos: []
 });
+const [photoFiles, setPhotoFiles] = useState([]);
+const [photoPreviewUrls, setPhotoPreviewUrls] = useState([]);
+
 const [documentFormData, setDocumentFormData] = useState({
   carId: '', carName: '', plateNumber: '', documentType: '', startDate: '', endDate: '', file: null, fileName: ''
 });
@@ -82,6 +88,12 @@ const [oilChangeFormData, setOilChangeFormData] = useState({
   
   // Filter state management
   const [filterDates, setFilterDates] = useState({ start: '', end: '' });
+  // Client Management filters
+const [clientSearchTerm, setClientSearchTerm] = useState('');
+const [clientCarFilter, setClientCarFilter] = useState('');
+const [clientPaymentFilter, setClientPaymentFilter] = useState('all');
+const [clientStatusFilter, setClientStatusFilter] = useState('all');
+const [clientDateFilter, setClientDateFilter] = useState({ start: '', end: '' });
   const [showAvailableOnly, setShowAvailableOnly] = useState(false);
 
 // Car data - now loaded from database
@@ -89,8 +101,28 @@ const [cars, setCars] = useState([]);
 const [documents, setDocuments] = useState([]);
 const [oilChanges, setOilChanges] = useState([]);
 const [showOilChanges, setShowOilChanges] = useState(false);
+const [invoices, setInvoices] = useState([]);
+const [showInvoices, setShowInvoices] = useState(false);
+const [editingInvoice, setEditingInvoice] = useState(null);
+const [showInvoiceEditForm, setShowInvoiceEditForm] = useState(false);
+const [invoiceEditFormData, setInvoiceEditFormData] = useState({
+  invoice_number: '',
+  client_name: '',
+  client_phone: '',
+  car_name: '',
+  plate_number: '',
+  start_date: '',
+  end_date: '',
+  rental_days: 0,
+  price_per_day: 0,
+  subtotal: 0,
+  tva_amount: 0,
+  total_amount: 0
+});
+const [selectedInvoice, setSelectedInvoice] = useState(null);
 const [showOilChangeForm, setShowOilChangeForm] = useState(false);
 const [editingOilChange, setEditingOilChange] = useState(null);
+const [dismissedAlerts, setDismissedAlerts] = useState({});
 
 // Client database operations
  const loadClients = async () => {
@@ -121,6 +153,7 @@ const [editingOilChange, setEditingOilChange] = useState(null);
         .insert([{
           client_name: clientData.clientName,
           phone: clientData.phone || null,
+		  ice: clientData.ice || null, // 👈 ADD THIS
           car_name: clientData.carName,
           start_date: clientData.startDate,
           start_time: clientData.startTime || null,
@@ -128,7 +161,8 @@ const [editingOilChange, setEditingOilChange] = useState(null);
           end_time: clientData.endTime || null,
           total_amount: clientData.totalAmount || 0,
           advance_payment: clientData.advancePayment || 0,
-          full_payment: clientData.fullPayment || false
+          full_payment: clientData.fullPayment || false,
+          remarks: clientData.remarks || null
         }])
         .select();
       
@@ -156,6 +190,7 @@ const [editingOilChange, setEditingOilChange] = useState(null);
         .update({
           client_name: clientData.clientName,
           phone: clientData.phone,
+		  ice: clientData.ice || null, // 👈 ADD THIS
           car_name: clientData.carName,
           start_date: clientData.startDate,
           start_time: clientData.startTime,
@@ -163,7 +198,8 @@ const [editingOilChange, setEditingOilChange] = useState(null);
           end_time: clientData.endTime,
           total_amount: clientData.totalAmount || 0,
           advance_payment: clientData.advancePayment || 0,
-          full_payment: clientData.fullPayment || false
+          full_payment: clientData.fullPayment || false,
+		  remarks: clientData.remarks || null
         })
         .eq('id', editingClient.id);
       
@@ -659,6 +695,882 @@ const deleteOilChange = async (oilChangeId) => {
     setLoading(false);
   }
 };
+// Invoice database operations
+const loadInvoices = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('invoices')
+      .select('*')
+      .order('created_at', { ascending: false });
+    
+    if (error) {
+      console.error('Error loading invoices:', error);
+      return false;
+    }
+    
+    setInvoices(data || []);
+    return true;
+  } catch (error) {
+    console.error('Error:', error);
+    return false;
+  }
+};
+
+const generateInvoiceNumber = async () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  
+  try {
+    // Get count of invoices this year
+    const { data: yearInvoices, error, count } = await supabase
+      .from('invoices')
+      .select('id', { count: 'exact', head: false })
+      .like('invoice_number', `%/${year}`);
+    
+    if (error) {
+      console.error('Error counting invoices:', error);
+    }
+    
+    // Use count + 1 as the invoice number
+    const nextNumber = (count || 0) + 1;
+    const paddedNumber = String(nextNumber).padStart(2, '0');
+    
+    // Add timestamp to ensure uniqueness
+    const timestamp = now.getTime().toString().slice(-4);
+    
+    return `${paddedNumber}-${timestamp}/${year}`;
+    
+  } catch (error) {
+    console.error('Error generating invoice number:', error);
+    // Ultimate fallback - completely unique
+    const uniqueId = Date.now().toString().slice(-6);
+    return `INV-${uniqueId}/${year}`;
+  }
+};
+const saveInvoice = async (invoiceData) => {
+  try {
+    setLoading(true);
+    
+    console.log('📝 Invoice data to save:', invoiceData);
+    
+    const { data, error } = await supabase
+      .from('invoices')
+      .insert([invoiceData])
+      .select();
+    
+    if (error) {
+      console.error('❌ Supabase error:', error);
+      alert('Erreur d\'enregistrement: ' + error.message);
+      return null;
+    }
+    
+    if (!data || data.length === 0) {
+      console.error('❌ No data returned');
+      return null;
+    }
+    
+    console.log('✅ Invoice saved:', data[0]);
+    return data[0];
+    
+  } catch (error) {
+    console.error('❌ Exception:', error);
+    alert('Erreur: ' + error.message);
+    return null;
+  } finally {
+    setLoading(false);
+  }
+};
+const updateInvoice = async (invoiceId, updatedData) => {
+  try {
+    setLoading(true);
+    
+    console.log('📝 Updating invoice:', invoiceId, updatedData);
+    
+    const { data, error } = await supabase
+      .from('invoices')
+      .update(updatedData)
+      .eq('id', invoiceId)
+      .select();
+    
+    if (error) {
+      console.error('❌ Error updating invoice:', error);
+      alert('Erreur de mise à jour: ' + error.message);
+      return null;
+    }
+    
+    console.log('✅ Invoice updated:', data[0]);
+    return data[0];
+    
+  } catch (error) {
+    console.error('❌ Exception:', error);
+    alert('Erreur: ' + error.message);
+    return null;
+  } finally {
+    setLoading(false);
+  }
+};
+const generateInvoicePDF = async (client, invoiceNumber) => {
+  console.log('Generating invoice for:', client);
+  
+  const rentalDays = Math.ceil((new Date(client.end_date) - new Date(client.start_date)) / (1000 * 60 * 60 * 24));
+  const car = cars.find(c => c.name === client.car_name);
+  const pricePerDay = car ? car.price : (client.total_amount / rentalDays);
+  
+  // Calculate TVA (20% in Morocco) - INCLUDED in total
+  const totalWithTVA = client.total_amount || (pricePerDay * rentalDays);
+  const subtotal = totalWithTVA / 1.20;
+  const tvaAmount = totalWithTVA - subtotal;
+  
+  const invoiceHTML = `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="UTF-8">
+    <style>
+      @page { size: A4; margin: 15mm; }
+      * { box-sizing: border-box; }
+      body { 
+        font-family: Arial, sans-serif; 
+        font-size: 11pt; 
+        color: #000; 
+        margin: 0; 
+        padding: 20px;
+        position: relative;
+        min-height: 100vh;
+      }
+      .header { 
+        text-align: center; 
+        margin-bottom: 30px; 
+        border-bottom: 3px solid #1e3a8a; 
+        padding-bottom: 15px; 
+      }
+      .header h1 { 
+        margin: 0; 
+        color: #1e3a8a; 
+        font-size: 24pt; 
+        text-transform: uppercase; 
+      }
+      .header p { 
+        margin: 3px 0; 
+        font-size: 10pt; 
+        color: #666; 
+      }
+      .invoice-number { 
+        background: #1e3a8a; 
+        color: white; 
+        padding: 10px; 
+        text-align: center; 
+        font-size: 14pt; 
+        font-weight: bold; 
+        border-radius: 5px; 
+        margin: 20px 0; 
+      }
+      .invoice-info { 
+        display: flex; 
+        justify-content: space-between; 
+        margin: 20px 0; 
+      }
+      .invoice-info > div { 
+        width: 48%; 
+      }
+      .invoice-box { 
+        border: 1px solid #ddd; 
+        padding: 15px; 
+        border-radius: 5px; 
+        background: #f9f9f9; 
+      }
+      .invoice-box h3 { 
+        margin: 0 0 10px 0; 
+        color: #1e3a8a; 
+        font-size: 12pt; 
+      }
+      .invoice-box p { 
+        margin: 5px 0; 
+        font-size: 10pt; 
+      }
+      table { 
+        width: 100%; 
+        border-collapse: collapse; 
+        margin: 20px 0; 
+      }
+      th { 
+        background: #1e3a8a; 
+        color: white; 
+        padding: 12px; 
+        text-align: left; 
+        font-size: 10pt; 
+      }
+      td { 
+        padding: 10px; 
+        border-bottom: 1px solid #ddd; 
+        font-size: 10pt; 
+      }
+      .text-right { 
+        text-align: right; 
+      }
+      .totals-wrapper {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 20px;
+        margin-bottom: 100px;
+      }
+      .total-section { 
+        width: 50%;
+        border: 2px solid #1e3a8a;
+        background: #f9f9f9;
+      }
+      .total-row { 
+        display: flex; 
+        justify-content: space-between; 
+        padding: 10px 15px; 
+        font-size: 11pt;
+        border-bottom: 1px solid #ddd;
+      }
+      .total-row.subtotal {
+        font-weight: bold;
+        background: #e5e7eb;
+      }
+      .total-row.tva {
+        font-weight: bold;
+        color: #d97706;
+      }
+      .total-row.final { 
+        background: #1e3a8a; 
+        color: white; 
+        font-weight: bold; 
+        font-size: 14pt;
+        border: none;
+      }
+      .footer { 
+        position: fixed; 
+        bottom: 0; 
+        left: 0; 
+        right: 0; 
+        padding: 15px 20px; 
+        border-top: 2px solid #1e3a8a; 
+        text-align: center; 
+        font-size: 9pt; 
+        color: #666; 
+        background: white;
+      }
+      .footer p { 
+        margin: 3px 0; 
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <h1>🚗 WEMBLEY CAR</h1>
+      <p style="font-size: 12pt; font-weight: bold;">Agence de Location de Voitures</p>
+      <p>Avenue Tarik Ibn Ziad N°24, Drissia Tanger</p>
+    </div>
+    
+    <div class="invoice-number">
+      FACTURE N° ${invoiceNumber}
+    </div>
+    
+    <div class="invoice-info">
+      <div class="invoice-box">
+        <h3>📋 Informations Client</h3>
+        <p><strong>Nom:</strong> ${client.client_name}</p>
+        <p><strong>Téléphone:</strong> ${client.phone || 'N/A'}</p>
+        ${client.ice ? `<p><strong>ICE:</strong> ${client.ice}</p>` : ''}
+        <p><strong>Date:</strong> ${new Date().toLocaleDateString('fr-FR')}</p>
+      </div>
+      
+      <div class="invoice-box">
+        <h3>🚗 Détails de Location</h3>
+        <p><strong>Véhicule:</strong> ${client.car_name}</p>
+        <p><strong>Immatriculation:</strong> ${car ? car.plate_number : 'N/A'}</p>
+        <p><strong>Période:</strong> ${new Date(client.start_date).toLocaleDateString('fr-FR')} au ${new Date(client.end_date).toLocaleDateString('fr-FR')}</p>
+      </div>
+    </div>
+    
+    <table>
+      <thead>
+        <tr>
+          <th>Description</th>
+          <th class="text-right">Nombre de Jours</th>
+          <th class="text-right">Prix/Jour (DHS)</th>
+          <th class="text-right">Montant HT (DHS)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Location ${client.car_name}</td>
+          <td class="text-right">${rentalDays}</td>
+          <td class="text-right">${pricePerDay.toFixed(2)}</td>
+          <td class="text-right">${subtotal.toFixed(2)}</td>
+        </tr>
+      </tbody>
+    </table>
+    
+    <div class="totals-wrapper">
+      <div class="total-section">
+        <div class="total-row subtotal">
+          <span>Sous-total HT:</span>
+          <span>${subtotal.toFixed(2)} DHS</span>
+        </div>
+        <div class="total-row tva">
+          <span>TVA (20%):</span>
+          <span>${tvaAmount.toFixed(2)} DHS</span>
+        </div>
+        <div class="total-row final">
+          <span>TOTAL TTC:</span>
+          <span>${totalWithTVA.toFixed(2)} DHS</span>
+        </div>
+      </div>
+    </div>
+    
+    <div class="footer">
+      <p><strong>WEMBLEY CAR - Agence de Location de Voitures</strong></p>
+      <p>IF: 14427993 | TP: 50409706 | RC: 59609 | ICE: 000007101000042</p>
+      <p>Avenue Tarik Ibn Ziad N°24, Drissia Tanger</p>
+      <p style="margin-top: 15px; font-style: italic;">Merci pour votre confiance!</p>
+    </div>
+  </body>
+  </html>
+`;
+  const reprintInvoiceFromData = (invoice) => {
+  console.log('Reprinting invoice from saved data:', invoice);
+  
+  // Use invoice data directly (already has all the info)
+  const invoiceHTML = `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="UTF-8">
+    <style>
+      @page { size: A4; margin: 15mm; }
+      * { box-sizing: border-box; }
+      body { 
+        font-family: Arial, sans-serif; 
+        font-size: 11pt; 
+        color: #000; 
+        margin: 0; 
+        padding: 20px;
+        position: relative;
+        min-height: 100vh;
+      }
+      .header { 
+        text-align: center; 
+        margin-bottom: 30px; 
+        border-bottom: 3px solid #1e3a8a; 
+        padding-bottom: 15px; 
+      }
+      .header h1 { 
+        margin: 0; 
+        color: #1e3a8a; 
+        font-size: 24pt; 
+        text-transform: uppercase; 
+      }
+      .header p { 
+        margin: 3px 0; 
+        font-size: 10pt; 
+        color: #666; 
+      }
+      .invoice-number { 
+        background: #1e3a8a; 
+        color: white; 
+        padding: 10px; 
+        text-align: center; 
+        font-size: 14pt; 
+        font-weight: bold; 
+        border-radius: 5px; 
+        margin: 20px 0; 
+      }
+      .invoice-info { 
+        display: flex; 
+        justify-content: space-between; 
+        margin: 20px 0; 
+      }
+      .invoice-info > div { 
+        width: 48%; 
+      }
+      .invoice-box { 
+        border: 1px solid #ddd; 
+        padding: 15px; 
+        border-radius: 5px; 
+        background: #f9f9f9; 
+      }
+      .invoice-box h3 { 
+        margin: 0 0 10px 0; 
+        color: #1e3a8a; 
+        font-size: 12pt; 
+      }
+      .invoice-box p { 
+        margin: 5px 0; 
+        font-size: 10pt; 
+      }
+      table { 
+        width: 100%; 
+        border-collapse: collapse; 
+        margin: 20px 0; 
+      }
+      th { 
+        background: #1e3a8a; 
+        color: white; 
+        padding: 12px; 
+        text-align: left; 
+        font-size: 10pt; 
+      }
+      td { 
+        padding: 10px; 
+        border-bottom: 1px solid #ddd; 
+        font-size: 10pt; 
+      }
+      .text-right { 
+        text-align: right; 
+      }
+      .totals-wrapper {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 20px;
+        margin-bottom: 100px;
+      }
+      .total-section { 
+        width: 50%;
+        border: 2px solid #1e3a8a;
+        background: #f9f9f9;
+      }
+      .total-row { 
+        display: flex; 
+        justify-content: space-between; 
+        padding: 10px 15px; 
+        font-size: 11pt;
+        border-bottom: 1px solid #ddd;
+      }
+      .total-row.subtotal {
+        font-weight: bold;
+        background: #e5e7eb;
+      }
+      .total-row.tva {
+        font-weight: bold;
+        color: #d97706;
+      }
+      .total-row.final { 
+        background: #1e3a8a; 
+        color: white; 
+        font-weight: bold; 
+        font-size: 14pt;
+        border: none;
+      }
+      .footer { 
+        position: fixed; 
+        bottom: 0; 
+        left: 0; 
+        right: 0; 
+        padding: 15px 20px; 
+        border-top: 2px solid #1e3a8a; 
+        text-align: center; 
+        font-size: 9pt; 
+        color: #666; 
+        background: white;
+      }
+      .footer p { 
+        margin: 3px 0; 
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <h1>🚗 WEMBLEY CAR</h1>
+      <p style="font-size: 12pt; font-weight: bold;">Agence de Location de Voitures</p>
+      <p>Avenue Tarik Ibn Ziad N°24, Drissia Tanger</p>
+    </div>
+    
+    <div class="invoice-number">
+      FACTURE N° ${invoice.invoice_number}
+    </div>
+    
+    <div class="invoice-info">
+      <div class="invoice-box">
+        <h3>📋 Informations Client</h3>
+        <p><strong>Nom:</strong> ${invoice.client_name}</p>
+        <p><strong>Téléphone:</strong> ${invoice.client_phone || 'N/A'}</p>
+        <p><strong>Date:</strong> ${new Date().toLocaleDateString('fr-FR')}</p>
+      </div>
+      
+      <div class="invoice-box">
+        <h3>🚗 Détails de Location</h3>
+        <p><strong>Véhicule:</strong> ${invoice.car_name}</p>
+        <p><strong>Immatriculation:</strong> ${invoice.plate_number || 'N/A'}</p>
+        <p><strong>Période:</strong> ${new Date(invoice.start_date).toLocaleDateString('fr-FR')} au ${new Date(invoice.end_date).toLocaleDateString('fr-FR')}</p>
+      </div>
+    </div>
+    
+    <table>
+      <thead>
+        <tr>
+          <th>Description</th>
+          <th class="text-right">Nombre de Jours</th>
+          <th class="text-right">Prix/Jour (DHS)</th>
+          <th class="text-right">Montant HT (DHS)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Location ${invoice.car_name}</td>
+          <td class="text-right">${invoice.rental_days}</td>
+          <td class="text-right">${invoice.price_per_day.toFixed(2)}</td>
+          <td class="text-right">${invoice.subtotal.toFixed(2)}</td>
+        </tr>
+      </tbody>
+    </table>
+    
+    <div class="totals-wrapper">
+      <div class="total-section">
+        <div class="total-row subtotal">
+          <span>Sous-total HT:</span>
+          <span>${invoice.subtotal.toFixed(2)} DHS</span>
+        </div>
+        <div class="total-row tva">
+          <span>TVA (20%):</span>
+          <span>${invoice.tva_amount.toFixed(2)} DHS</span>
+        </div>
+        <div class="total-row final">
+          <span>TOTAL TTC:</span>
+          <span>${invoice.total_amount.toFixed(2)} DHS</span>
+        </div>
+      </div>
+    </div>
+    
+    <div class="footer">
+      <p><strong>WEMBLEY CAR - Agence de Location de Voitures</strong></p>
+      <p>IF: 14427993 | TP: 50409706 | RC: 59609 | ICE: 000007101000042</p>
+      <p>Avenue Tarik Ibn Ziad N°24, Drissia Tanger</p>
+      <p style="margin-top: 15px; font-style: italic;">Merci pour votre confiance!</p>
+    </div>
+  </body>
+  </html>
+  `;
+  
+  // Open print dialog
+  const printWindow = window.open('', '_blank');
+  if (printWindow) {
+    printWindow.document.write(invoiceHTML);
+    printWindow.document.close();
+    printWindow.focus();
+    
+    setTimeout(() => {
+      printWindow.print();
+    }, 250);
+  } else {
+    alert('❌ Impossible d\'ouvrir la fenêtre d\'impression');
+  }
+};
+  // Prepare invoice data
+  const invoiceData = {
+    invoice_number: invoiceNumber,
+    client_id: client.id,
+    client_name: client.client_name,
+    client_phone: client.phone,
+    car_name: client.car_name,
+    plate_number: car ? car.plate_number : null,
+    start_date: client.start_date,
+    end_date: client.end_date,
+    rental_days: rentalDays,
+    price_per_day: pricePerDay,
+    subtotal: subtotal,
+    tva_amount: tvaAmount,
+    total_amount: totalWithTVA
+  };
+  // Check if this invoice number already exists
+const { data: existingInvoice, error: checkError } = await supabase
+  .from('invoices')
+  .select('id')
+  .eq('invoice_number', invoiceNumber)
+  .maybeSingle();
+
+if (existingInvoice) {
+  alert(`⚠️ Le numéro de facture ${invoiceNumber} existe déjà!\n\nGénération d'un nouveau numéro...`);
+  // Generate a new unique number
+  invoiceNumber = await generateInvoiceNumber();
+  console.log('New invoice number generated:', invoiceNumber);
+}
+  // Ask user confirmation BEFORE printing
+const confirmSave = window.confirm(
+  '📋 Voulez-vous enregistrer cette facture?\n\n' +
+  `Facture N°: ${invoiceNumber}\n` +
+  `Client: ${client.client_name}\n` +
+  `Montant: ${totalWithTVA.toFixed(2)} DHS\n\n` +
+  'Cliquez OK pour enregistrer et imprimer\n' +
+  'Cliquez Annuler pour imprimer sans enregistrer'
+);
+
+if (confirmSave) {
+  // User clicked OK - Save to database first
+  console.log('💾 Saving invoice to database...');
+  
+  try {
+    const savedInvoice = await saveInvoice(invoiceData);
+    
+    if (savedInvoice) {
+      console.log('✅ Invoice saved successfully!');
+      await loadInvoices();
+      
+      // Then open print dialog
+      const printWindow = window.open('', '_blank');
+      if (printWindow) {
+        printWindow.document.write(invoiceHTML);
+        printWindow.document.close();
+        printWindow.focus();
+        
+        setTimeout(() => {
+          printWindow.print();
+        }, 250);
+      }
+      
+      alert('✅ Facture enregistrée avec succès!');
+    } else {
+      alert('❌ Erreur d\'enregistrement de la facture');
+    }
+  } catch (error) {
+    console.error('❌ Error saving invoice:', error);
+    alert('❌ Erreur: ' + error.message);
+  }
+} else {
+  // User clicked Cancel - Just print without saving
+  console.log('ℹ️ Printing without saving...');
+  
+  const printWindow = window.open('', '_blank');
+  if (printWindow) {
+    printWindow.document.write(invoiceHTML);
+    printWindow.document.close();
+    printWindow.focus();
+    
+    setTimeout(() => {
+      printWindow.print();
+    }, 250);
+  }
+}
+};
+const reprintInvoiceFromData = (invoice) => {
+  console.log('🖨️ Reprinting invoice from saved data:', invoice);
+  
+  const invoiceHTML = `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="UTF-8">
+    <style>
+      @page { size: A4; margin: 15mm; }
+      * { box-sizing: border-box; }
+      body { 
+        font-family: Arial, sans-serif; 
+        font-size: 11pt; 
+        color: #000; 
+        margin: 0; 
+        padding: 20px;
+        position: relative;
+        min-height: 100vh;
+      }
+      .header { 
+        text-align: center; 
+        margin-bottom: 30px; 
+        border-bottom: 3px solid #1e3a8a; 
+        padding-bottom: 15px; 
+      }
+      .header h1 { 
+        margin: 0; 
+        color: #1e3a8a; 
+        font-size: 24pt; 
+        text-transform: uppercase; 
+      }
+      .header p { 
+        margin: 3px 0; 
+        font-size: 10pt; 
+        color: #666; 
+      }
+      .invoice-number { 
+        background: #1e3a8a; 
+        color: white; 
+        padding: 10px; 
+        text-align: center; 
+        font-size: 14pt; 
+        font-weight: bold; 
+        border-radius: 5px; 
+        margin: 20px 0; 
+      }
+      .invoice-info { 
+        display: flex; 
+        justify-content: space-between; 
+        margin: 20px 0; 
+      }
+      .invoice-info > div { 
+        width: 48%; 
+      }
+      .invoice-box { 
+        border: 1px solid #ddd; 
+        padding: 15px; 
+        border-radius: 5px; 
+        background: #f9f9f9; 
+      }
+      .invoice-box h3 { 
+        margin: 0 0 10px 0; 
+        color: #1e3a8a; 
+        font-size: 12pt; 
+      }
+      .invoice-box p { 
+        margin: 5px 0; 
+        font-size: 10pt; 
+      }
+      table { 
+        width: 100%; 
+        border-collapse: collapse; 
+        margin: 20px 0; 
+      }
+      th { 
+        background: #1e3a8a; 
+        color: white; 
+        padding: 12px; 
+        text-align: left; 
+        font-size: 10pt; 
+      }
+      td { 
+        padding: 10px; 
+        border-bottom: 1px solid #ddd; 
+        font-size: 10pt; 
+      }
+      .text-right { 
+        text-align: right; 
+      }
+      .totals-wrapper {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: 20px;
+        margin-bottom: 100px;
+      }
+      .total-section { 
+        width: 50%;
+        border: 2px solid #1e3a8a;
+        background: #f9f9f9;
+      }
+      .total-row { 
+        display: flex; 
+        justify-content: space-between; 
+        padding: 10px 15px; 
+        font-size: 11pt;
+        border-bottom: 1px solid #ddd;
+      }
+      .total-row.subtotal {
+        font-weight: bold;
+        background: #e5e7eb;
+      }
+      .total-row.tva {
+        font-weight: bold;
+        color: #d97706;
+      }
+      .total-row.final { 
+        background: #1e3a8a; 
+        color: white; 
+        font-weight: bold; 
+        font-size: 14pt;
+        border: none;
+      }
+      .footer { 
+        position: fixed; 
+        bottom: 0; 
+        left: 0; 
+        right: 0; 
+        padding: 15px 20px; 
+        border-top: 2px solid #1e3a8a; 
+        text-align: center; 
+        font-size: 9pt; 
+        color: #666; 
+        background: white;
+      }
+      .footer p { 
+        margin: 3px 0; 
+      }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <h1>🚗 WEMBLEY CAR</h1>
+      <p style="font-size: 12pt; font-weight: bold;">Agence de Location de Voitures</p>
+      <p>Avenue Tarik Ibn Ziad N°24, Drissia Tanger</p>
+    </div>
+    
+    <div class="invoice-number">
+      FACTURE N° ${invoice.invoice_number}
+    </div>
+    
+    <div class="invoice-info">
+      <div class="invoice-box">
+        <h3>📋 Informations Client</h3>
+        <p><strong>Nom:</strong> ${invoice.client_name}</p>
+        <p><strong>Téléphone:</strong> ${invoice.client_phone || 'N/A'}</p>
+        <p><strong>Date:</strong> ${new Date().toLocaleDateString('fr-FR')}</p>
+      </div>
+      
+      <div class="invoice-box">
+        <h3>🚗 Détails de Location</h3>
+        <p><strong>Véhicule:</strong> ${invoice.car_name}</p>
+        <p><strong>Immatriculation:</strong> ${invoice.plate_number || 'N/A'}</p>
+        <p><strong>Période:</strong> ${new Date(invoice.start_date).toLocaleDateString('fr-FR')} au ${new Date(invoice.end_date).toLocaleDateString('fr-FR')}</p>
+      </div>
+    </div>
+    
+    <table>
+      <thead>
+        <tr>
+          <th>Description</th>
+          <th class="text-right">Nombre de Jours</th>
+          <th class="text-right">Prix/Jour (DHS)</th>
+          <th class="text-right">Montant HT (DHS)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Location ${invoice.car_name}</td>
+          <td class="text-right">${invoice.rental_days}</td>
+          <td class="text-right">${invoice.price_per_day.toFixed(2)}</td>
+          <td class="text-right">${invoice.subtotal.toFixed(2)}</td>
+        </tr>
+      </tbody>
+    </table>
+    
+    <div class="totals-wrapper">
+      <div class="total-section">
+        <div class="total-row subtotal">
+          <span>Sous-total HT:</span>
+          <span>${invoice.subtotal.toFixed(2)} DHS</span>
+        </div>
+        <div class="total-row tva">
+          <span>TVA (20%):</span>
+          <span>${invoice.tva_amount.toFixed(2)} DHS</span>
+        </div>
+        <div class="total-row final">
+          <span>TOTAL TTC:</span>
+          <span>${invoice.total_amount.toFixed(2)} DHS</span>
+        </div>
+      </div>
+    </div>
+    
+    <div class="footer">
+      <p><strong>WEMBLEY CAR - Agence de Location de Voitures</strong></p>
+      <p>IF: 14427993 | TP: 50409706 | RC: 59609 | ICE: 000007101000042</p>
+      <p>Avenue Tarik Ibn Ziad N°24, Drissia Tanger</p>
+      <p style="margin-top: 15px; font-style: italic;">Merci pour votre confiance!</p>
+    </div>
+  </body>
+  </html>
+  `;
+  
+  const printWindow = window.open('', '_blank');
+  if (printWindow) {
+    printWindow.document.write(invoiceHTML);
+    printWindow.document.close();
+    printWindow.focus();
+    
+    setTimeout(() => {
+      printWindow.print();
+    }, 250);
+  } else {
+    alert('❌ Impossible d\'ouvrir la fenêtre d\'impression');
+  }
+};
 // Oil Change helper functions
 const getOverdueOilChanges = () => {
   const today = new Date();
@@ -713,7 +1625,90 @@ const getExpiredDocuments = () => {
     return endDate < today;
   });
 };
+// Alert helper functions - ADD THESE BEFORE getDocumentStatus
+const getArrivingTomorrow = () => {
+  // Get date from system - force to use local timezone
+  const now = new Date();
+  const localDate = new Date(now.getTime() - (now.getTimezoneOffset() * 60000));
+  const todayStr = localDate.toISOString().split('T')[0];
+  
+  // Calculate tomorrow
+  const tomorrowDate = new Date(localDate);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrowStr = tomorrowDate.toISOString().split('T')[0];
+  
+  console.log('TOMORROW STRING:', tomorrowStr);
+  console.log('CLIENTS END DATES:', clients.map(c => ({ name: c.client_name, end: c.end_date })));
+  
+  return clients.filter(client => {
+    if (dismissedAlerts[client.id]) return false;
+    console.log('Comparing TOMORROW:', client.end_date, '===', tomorrowStr, '?', client.end_date === tomorrowStr);
+    return client.end_date === tomorrowStr;
+  });
+};
 
+const getArrivingToday = () => {
+  // Get date from system - force to use local timezone
+  const now = new Date();
+  const localDate = new Date(now.getTime() - (now.getTimezoneOffset() * 60000));
+  const todayStr = localDate.toISOString().split('T')[0];
+  
+  console.log('TODAY STRING:', todayStr);
+  console.log('CLIENTS END DATES:', clients.map(c => ({ name: c.client_name, end: c.end_date })));
+  
+  return clients.filter(client => {
+    if (dismissedAlerts[client.id]) return false;
+    console.log('Comparing TODAY:', client.end_date, '===', todayStr, '?', client.end_date === todayStr);
+    return client.end_date === todayStr;
+  });
+};
+const toggleAlertDismiss = async (clientId) => {
+  const currentValue = dismissedAlerts[clientId] || false;
+  const newValue = !currentValue;
+  
+  // Update in state immediately
+  setDismissedAlerts(prev => ({
+    ...prev,
+    [clientId]: newValue
+  }));
+  
+  if (newValue) {
+    // Mark as dismissed in database
+    const { error } = await supabase
+      .from('dismissed_alerts')
+      .upsert({
+        client_id: clientId,
+        dismissed: true,
+        dismissed_at: new Date().toISOString()
+      }, {
+        onConflict: 'client_id'
+      });
+    
+    if (error) {
+      console.error('Error saving dismissed alert:', error);
+      // Revert state on error
+      setDismissedAlerts(prev => ({
+        ...prev,
+        [clientId]: currentValue
+      }));
+    }
+  } else {
+    // Remove from database (un-dismiss)
+    const { error } = await supabase
+      .from('dismissed_alerts')
+      .delete()
+      .eq('client_id', clientId);
+    
+    if (error) {
+      console.error('Error removing dismissed alert:', error);
+      // Revert state on error
+      setDismissedAlerts(prev => ({
+        ...prev,
+        [clientId]: currentValue
+      }));
+    }
+  }
+};
 const getDocumentStatus = (endDate) => {
   const today = new Date();
   const end = new Date(endDate);
@@ -881,38 +1876,41 @@ const handleDeleteDocument = async (document) => {
   };
 
   const updateBooking = async (booking) => {
-    try {
-      setLoading(true);
-      const { error } = await supabase
-        .from('bookings')
-        .update({
-          start_date: booking.start,
-          end_date: booking.end,
-          customer_name: booking.customer.name,
-          customer_email: booking.customer.email || null,
-          customer_phone: booking.customer.phone || null,
-          arrival_time: booking.customer.arrivalTime || null,
-          departure_time: booking.customer.departureTime || null,
-          remarks: booking.customer.remarks || null,
-          total_amount: booking.total
-        })
-        .eq('id', booking.id);
-      
-      if (error) {
-        console.error('Error updating booking:', error);
-        alert('Error updating booking in database');
-        return false;
-      }
-      
-      return true;
-    } catch (error) {
-      console.error('Error:', error);
-      alert('Error connecting to database');
+  try {
+    setLoading(true);
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        car_id: booking.carId,              // ADD THIS LINE
+        car_name: booking.carName,          // ADD THIS LINE
+        car_type: booking.carType,          // ADD THIS LINE (if you use car types)
+        start_date: booking.start,
+        end_date: booking.end,
+        customer_name: booking.customer.name,
+        customer_email: booking.customer.email || null,
+        customer_phone: booking.customer.phone || null,
+        arrival_time: booking.customer.arrivalTime || null,
+        departure_time: booking.customer.departureTime || null,
+        remarks: booking.customer.remarks || null,
+        total_amount: booking.total
+      })
+      .eq('id', booking.id);
+    
+    if (error) {
+      console.error('Error updating booking:', error);
+      alert('Error updating booking in database');
       return false;
-    } finally {
-      setLoading(false);
     }
-  };
+    
+    return true;
+  } catch (error) {
+    console.error('Error:', error);
+    alert('Error connecting to database');
+    return false;
+  } finally {
+    setLoading(false);
+  }
+};
 
   const deleteBookingFromDB = async (bookingId) => {
     try {
@@ -961,64 +1959,91 @@ const handleDeleteDocument = async (document) => {
 };
 
   const saveCar = async (carData) => {
-    try {
-      setLoading(true);
-     const { data, error } = await supabase
-  .from('cars')
-  .insert([{
-    name: carData.name,
-    plate_number: carData.plate_number,
-    price: carData.price,
-    seats: carData.seats,
-    fuel: carData.fuel
-  }])
-        .select();
-      
-      if (error) {
-        console.error('Error saving car:', error);
-        alert('Error saving car to database');
-        return false;
-      }
-      
-      return true;
-    } catch (error) {
-      console.error('Error:', error);
-      alert('Error connecting to database');
-      return false;
-    } finally {
-      setLoading(false);
+  try {
+    setLoading(true);
+    
+    // Upload photos first
+    let photoUrls = [];
+    if (photoFiles.length > 0) {
+      photoUrls = await uploadCarPhotos(carData.name, photoFiles);
     }
-  };
-
+    
+    const { data, error } = await supabase
+      .from('cars')
+      .insert([{
+        name: carData.name,
+        plate_number: carData.plate_number,
+        price: carData.price,
+        seats: carData.seats,
+        fuel: carData.fuel,
+        photos: photoUrls
+      }])
+      .select();
+    
+    if (error) {
+      console.error('Error saving car:', error);
+      alert('Error saving car to database');
+      return false;
+    }
+    
+    return true;
+  } catch (error) {
+    console.error('Error:', error);
+    alert('Error connecting to database');
+    return false;
+  } finally {
+    setLoading(false);
+  }
+};
   const updateCar = async (carData, carId) => {
-    try {
-      setLoading(true);
-      const { error } = await supabase
-  .from('cars')
-  .update({
-    name: carData.name,
-    plate_number: carData.plate_number,
-    price: carData.price,
-    seats: carData.seats,
-    fuel: carData.fuel
-  })
-        .eq('id', carId);
+  try {
+    setLoading(true);
+    
+    let updateData = {
+      name: carData.name,
+      plate_number: carData.plate_number,
+      price: carData.price,
+      seats: carData.seats,
+      fuel: carData.fuel
+    };
+    
+    // If new photos are uploaded
+    if (photoFiles.length > 0) {
+      console.log('Uploading photos...', photoFiles);
       
-      if (error) {
-        console.error('Error updating car:', error);
-        alert('Error updating car in database');
-        return false;
+      // Delete old photos if they exist
+      if (editingCar.photos && editingCar.photos.length > 0) {
+        await deleteCarPhotos(editingCar.photos);
       }
       
-      return true;
-    } catch (error) {
-      console.error('Error:', error);
-      alert('Error connecting to database');
-      return false;
-    } finally {
-      setLoading(false);
+      // Upload new photos
+      const photoUrls = await uploadCarPhotos(carData.name, photoFiles);
+      console.log('Uploaded photo URLs:', photoUrls);
+      updateData.photos = photoUrls;
     }
-  };
+    
+    console.log('Update data:', updateData);
+    
+    const { error } = await supabase
+      .from('cars')
+      .update(updateData)
+      .eq('id', carId);
+    
+    if (error) {
+      console.error('Error updating car:', error);
+      alert('Error updating car in database: ' + error.message);
+      return false;
+    }
+    
+    return true;
+  } catch (error) {
+    console.error('Error:', error);
+    alert('Error connecting to database: ' + error.message);
+    return false;
+  } finally {
+    setLoading(false);
+  }
+};
 
   const deleteCar = async (carId) => {
     try {
@@ -1043,7 +2068,134 @@ const handleDeleteDocument = async (document) => {
       setLoading(false);
     }
   };
+// Photo upload functions
+const uploadCarPhotos = async (carName, files) => {
+  const uploadedUrls = [];
+  
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const fileExt = file.name.split('.').pop();
+    const cleanCarName = carName.replace(/[^a-zA-Z0-9]/g, '_');
+    const fileName = `${cleanCarName}_photo_${Date.now()}_${i}.${fileExt}`;
+    
+    const { data: uploadData, error: uploadError } = await supabase.storage
+      .from('car-photos')
+      .upload(fileName, file);
+    
+    if (uploadError) {
+      console.error('Error uploading photo:', uploadError);
+      continue;
+    }
+    
+    const { data: urlData } = supabase.storage
+      .from('car-photos')
+      .getPublicUrl(fileName);
+    
+    uploadedUrls.push(urlData.publicUrl);
+  }
+  
+  return uploadedUrls;
+};
 
+const deleteCarPhotos = async (photoUrls) => {
+  if (!photoUrls || photoUrls.length === 0) return;
+  
+  const fileNames = photoUrls.map(url => {
+    const parts = url.split('/');
+    return parts[parts.length - 1];
+  });
+  
+  await supabase.storage
+    .from('car-photos')
+    .remove(fileNames);
+};
+
+const handlePhotoSelect = (e) => {
+  const files = Array.from(e.target.files);
+  
+  if (files.length > 4) {
+    alert('Maximum 4 photos allowed');
+    return;
+  }
+  
+  setPhotoFiles(files);
+  
+  // Create preview URLs
+  const previews = files.map(file => URL.createObjectURL(file));
+  setPhotoPreviewUrls(previews);
+};
+
+const removePhoto = (index) => {
+  const newFiles = photoFiles.filter((_, i) => i !== index);
+  const newPreviews = photoPreviewUrls.filter((_, i) => i !== index);
+  
+  setPhotoFiles(newFiles);
+  setPhotoPreviewUrls(newPreviews);
+};
+
+const shareCarOnWhatsApp = (car) => {
+  if (!car.photos || car.photos.length === 0) {
+    alert('No photos available to share');
+    return;
+  }
+  
+  let message = `📸 *${car.name}* Photos:%0A%0A`;
+  
+  car.photos.forEach((photo, index) => {
+    message += `Photo ${index + 1}: ${photo}%0A%0A`;
+  });
+  
+  message += `✨ _Contact WEMBLEY CAR to book!_`;
+  
+  const whatsappUrl = `https://wa.me/?text=${message}`;
+  window.open(whatsappUrl, '_blank');
+};
+const downloadCarPhotos = async (car) => {
+  if (!car.photos || car.photos.length === 0) {
+    alert('No photos available to download');
+    return;
+  }
+  
+  try {
+    setLoading(true);
+    
+    // If only one photo, download directly
+    if (car.photos.length === 1) {
+      const link = document.createElement('a');
+      link.href = car.photos[0];
+      link.download = `${car.name}_photo.jpg`;
+      link.target = '_blank';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      
+      alert('Photo downloaded successfully!');
+      return;
+    }
+    
+    // For multiple photos, download each one
+    for (let i = 0; i < car.photos.length; i++) {
+      const link = document.createElement('a');
+      link.href = car.photos[i];
+      link.download = `${car.name}_photo_${i + 1}.jpg`;
+      link.target = '_blank';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      
+      // Small delay between downloads to avoid browser blocking
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    
+    alert(`${car.photos.length} photos downloaded successfully!`);
+    
+  } catch (error) {
+    console.error('Download error:', error);
+    alert('Error downloading photos');
+  } finally {
+    setLoading(false);
+  }
+};
 // Utility functions
   // Enhanced data loading function
 const ensureAllDataLoaded = async () => {
@@ -1078,9 +2230,21 @@ const ensureAllDataLoaded = async () => {
 };
 
 // Utility functions
-const handleLogin = (password) => {
+const handleLogin = async (password) => {
   if (password === 'wembley123') {
+    setLoading(true);
+    
+    // Load ALL data before showing anything
+    await loadCars();
+    await loadBookings();
+    await loadClients();
+    await loadCharges();
+    await loadDocuments();
+    await loadOilChanges();
+    
+    // Only after ALL data is loaded, show the page
     setIsLoggedIn(true);
+    setLoading(false);
   } else {
     alert('Wrong password');
   }
@@ -1181,9 +2345,29 @@ const getAllReservations = () => {
     });
   });
   
-  // Sort by start date (newest reservations first)
-  return allReservations.sort((a, b) => new Date(b.start) - new Date(a.start));
-
+  // Sort by start date (nearest/upcoming first, then past reservations)
+  return allReservations.sort((a, b) => {
+    const dateA = new Date(a.start);
+    const dateB = new Date(b.start);
+    const now = new Date();
+    
+    // Separate upcoming and past reservations
+    const aIsUpcoming = dateA >= now;
+    const bIsUpcoming = dateB >= now;
+    
+    // Both upcoming: nearest first
+    if (aIsUpcoming && bIsUpcoming) {
+      return dateA - dateB;
+    }
+    
+    // Both past: most recent first
+    if (!aIsUpcoming && !bIsUpcoming) {
+      return dateB - dateA;
+    }
+    
+    // One upcoming, one past: upcoming comes first
+    return aIsUpcoming ? -1 : 1;
+  });
 };
 const getUpcomingReservations = () => {
   return getAllReservations().filter(reservation => reservation.isUpcoming);
@@ -1850,25 +3034,26 @@ const exportAllDataToExcel = async () => {
     }
     
     setShowClientForm(false);
-    setClientFormData({
-      clientName: '', phone: '', carName: '', startDate: '', startTime: '', endDate: '', endTime: '',
-      totalAmount: 0, advancePayment: 0, fullPayment: false
-    });
+   setClientFormData({
+  clientName: '', phone: '', carName: '', plateNumber: '', startDate: '', startTime: '', endDate: '', endTime: '',
+  totalAmount: 0, advancePayment: 0, fullPayment: false, remarks: ''
+});
   };
 
   const handleEditClient = (client) => {
-    setClientFormData({
-      clientName: client.client_name,
-      phone: client.phone || '',
-      carName: client.car_name,
-      startDate: client.start_date,
-      startTime: client.start_time || '',
-      endDate: client.end_date,
-      endTime: client.end_time || '',
-      totalAmount: client.total_amount || 0,
-      advancePayment: client.advance_payment || 0,
-      fullPayment: client.full_payment || false
-    });
+  setClientFormData({
+    clientName: client.client_name,
+    phone: client.phone || '',
+    carName: client.car_name,
+    startDate: client.start_date,
+    startTime: client.start_time || '',
+    endDate: client.end_date,
+    endTime: client.end_time || '',
+    totalAmount: client.total_amount || 0,
+    advancePayment: client.advance_payment || 0,
+    fullPayment: client.full_payment || false,
+    remarks: client.remarks || ''
+  });
     setEditingClient(client);
     setShowClientForm(true);
   };
@@ -2008,13 +3193,17 @@ const handleDeleteOilChange = async (oilChange) => {
 });
 
     if (success) {
-      alert('Car added successfully!');
-      await loadCars();
-      setShowCarForm(false);
-      setCarFormData({
-  name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline'
-});
-    }
+    alert('Car added successfully!');
+    await loadCars();
+    setShowCarForm(false);
+    setCarFormData({
+      name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline', photos: []
+    });
+    
+    // Clear photo states
+    setPhotoFiles([]);
+    setPhotoPreviewUrls([]);
+  }
   };
 
 const handleEditCar = (car) => {
@@ -2023,8 +3212,18 @@ const handleEditCar = (car) => {
     plate_number: car.plate_number || '',
     price: car.price || 0,
     seats: car.seats || 5,
-    fuel: car.fuel || 'Gasoline'
+    fuel: car.fuel || 'Gasoline',
+    photos: car.photos || []
   });
+  
+  // Set existing photos as previews
+  if (car.photos && car.photos.length > 0) {
+    setPhotoPreviewUrls(car.photos);
+  } else {
+    setPhotoPreviewUrls([]);
+  }
+  setPhotoFiles([]);
+  
   setEditingCar(car);
   setShowCarForm(true);
 };
@@ -2046,15 +3245,19 @@ const handleEditCar = (car) => {
   fuel: carFormData.fuel
 }, editingCar.id);
 
-    if (success) {
-      alert('Car updated successfully!');
-      await loadCars();
-      setShowCarForm(false);
-      setEditingCar(null);
-      setCarFormData({
-  name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline'
-});
-    }
+   if (success) {
+    alert('Car updated successfully!');
+    await loadCars();
+    setShowCarForm(false);
+    setEditingCar(null);
+    setCarFormData({
+      name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline', photos: []
+    });
+    
+    // Clear photo states
+    setPhotoFiles([]);
+    setPhotoPreviewUrls([]);
+  }
   };
 
   const handleDeleteCar = async (carToDelete) => {
@@ -2095,15 +3298,16 @@ const handleEditCar = (car) => {
     }
 
     if (editingReservation) {
-      const updatedBooking = {
-        ...editingReservation,
-        start: selectedDates.start,
-        end: selectedDates.end,
-        customer: customerInfo,
-        total: calculateTotal(),
-        carName: selectedCar.name,
-        carType: selectedCar.type
-      };
+  const updatedBooking = {
+    ...editingReservation,
+    carId: selectedCar.id,  // ADD THIS LINE - Update to new car ID
+    start: selectedDates.start,
+    end: selectedDates.end,
+    customer: customerInfo,
+    total: calculateTotal(),
+    carName: selectedCar.name,
+    carType: selectedCar.type
+  };
 
       const success = await updateBooking(updatedBooking);
       if (success) {
@@ -2162,6 +3366,21 @@ const handleEditCar = (car) => {
   const loadInitialData = async () => {
     setLoading(true);
     try {
+      // Load dismissed alerts from localStorage
+     const { data: alertsData, error: alertsError } = await supabase
+  .from('dismissed_alerts')
+  .select('client_id, dismissed');
+
+if (!alertsError && alertsData) {
+  const dismissedMap = {};
+  alertsData.forEach(alert => {
+    if (alert.dismissed) {
+      dismissedMap[alert.client_id] = true;
+    }
+  });
+  setDismissedAlerts(dismissedMap);
+}
+      
       await Promise.all([
         loadCars(),
         loadBookings()
@@ -2434,18 +3653,207 @@ return (
       }}>
         {cars.length} Cars Available
       </span>
-      
-      {/* Upcoming Reservations Alert */}
+      {/* Upcoming Reservations (Next 2 Days) - BLUE */}
+{(() => {
+  const now = new Date();
+  const localDate = new Date(now.getTime() - (now.getTimezoneOffset() * 60000));
+  const todayStr = localDate.toISOString().split('T')[0];
+  
+  const twoDaysDate = new Date(localDate);
+  twoDaysDate.setDate(twoDaysDate.getDate() + 2);
+  const twoDaysStr = twoDaysDate.toISOString().split('T')[0];
+  
+  // Count ONLY from bookings/reservations, NOT from clients
+  const upcomingReservations = [];
+  Object.values(bookings).forEach(carBookings => {
+    carBookings.forEach(booking => {
+      if (booking.start >= todayStr && booking.start <= twoDaysStr) {
+        upcomingReservations.push(booking);
+      }
+    });
+  });
+  
+  if (upcomingReservations.length > 0) {
+    return (
+      <div 
+        onClick={() => {
+          setShowReservations(true);  // CHANGED: Show Reservations instead of Clients
+          setShowClients(false);
+          setShowClientForm(false);
+          setShowFreePeriods(false);
+          setShowStats(false);
+          setShowCharges(false);
+          setShowCarManagement(false);
+          setShowDocuments(false);
+          setShowOilChanges(false);
+        }}
+        style={{ 
+          backgroundColor: '#dbeafe', 
+          color: '#1e40af', 
+          padding: '6px 12px', 
+          borderRadius: '15px', 
+          fontSize: '12px', 
+          fontWeight: 'bold',
+          border: '2px solid #3b82f6', 
+          cursor: 'pointer',
+          transition: 'all 0.3s ease'
+        }}
+        onMouseEnter={(e) => {
+          e.target.style.backgroundColor = '#bfdbfe';
+          e.target.style.transform = 'scale(1.05)';
+        }}
+        onMouseLeave={(e) => {
+          e.target.style.backgroundColor = '#dbeafe';
+          e.target.style.transform = 'scale(1)';
+        }}
+      >
+        📅 {upcomingReservations.length} reservation{upcomingReservations.length > 1 ? 's' : ''} in next 2 days
+      </div>
+    );
+  }
+  return null;
+})()}
+{/* Document Expiration Alert - ORANGE */}
+{(() => {
+  const today = new Date();
+  const sevenDaysFromNow = new Date();
+  sevenDaysFromNow.setDate(today.getDate() + 7);
+  
+  const expiringDocuments = documents.filter(doc => {
+    const endDate = new Date(doc.end_date);
+    return endDate >= today && endDate <= sevenDaysFromNow;
+  });
+  
+  if (expiringDocuments.length > 0) {
+    return (
+      <div 
+        onClick={() => {
+          setShowDocuments(true);
+          setShowReservations(false);
+          setShowClients(false);
+          setShowClientForm(false);
+          setShowFreePeriods(false);
+          setShowStats(false);
+          setShowCharges(false);
+          setShowCarManagement(false);
+          setShowDocumentForm(false);
+          setShowOilChanges(false);
+          setShowOilChangeForm(false);
+        }}
+        style={{ 
+          backgroundColor: '#fed7aa', 
+          color: '#9a3412', 
+          padding: '6px 12px', 
+          borderRadius: '15px', 
+          fontSize: '12px', 
+          fontWeight: 'bold',
+          border: '2px solid #f97316', 
+          cursor: 'pointer',
+          transition: 'all 0.3s ease'
+        }}
+        onMouseEnter={(e) => {
+          e.target.style.backgroundColor = '#fdba74';
+          e.target.style.transform = 'scale(1.05)';
+        }}
+        onMouseLeave={(e) => {
+          e.target.style.backgroundColor = '#fed7aa';
+          e.target.style.transform = 'scale(1)';
+        }}
+      >
+        ⚠️ {expiringDocuments.length} document{expiringDocuments.length > 1 ? 's' : ''} expiring soon
+      </div>
+    );
+  }
+  return null;
+})()}
+      {/* Arriving Tomorrow Alert - YELLOW */}
       {(() => {
-        const upcoming = getUpcomingReservations();
-        if (upcoming.length > 0) {
+        const tomorrowArrivals = getArrivingTomorrow();
+		// DEBUG - ADD THESE 3 LINES
+  console.log('Tomorrow arrivals:', tomorrowArrivals);
+  console.log('Clients:', clients);
+  console.log('Tomorrow date:', new Date().toISOString().split('T')[0]);
+        if (tomorrowArrivals.length > 0) {
           return (
-            <div style={{ 
-              backgroundColor: '#fef3c7', color: '#92400e', padding: '6px 12px', 
-              borderRadius: '15px', fontSize: '12px', fontWeight: 'bold',
-              border: '1px solid #f59e0b', animation: 'pulse 2s infinite'
-            }}>
-              🚨 {upcoming.length} booking(s) in next 2 days
+            <div 
+              onClick={() => {
+                setShowClients(true);
+                setShowReservations(false);
+                setShowClientForm(false);
+                setShowFreePeriods(false);
+                setShowStats(false);
+                setShowCharges(false);
+                setShowCarManagement(false);
+                setShowDocuments(false);
+                setShowOilChanges(false);
+              }}
+              style={{ 
+                backgroundColor: '#fef3c7', 
+                color: '#92400e', 
+                padding: '6px 12px', 
+                borderRadius: '15px', 
+                fontSize: '12px', 
+                fontWeight: 'bold',
+                border: '2px solid #f59e0b', 
+                animation: 'pulse 2s infinite',
+                cursor: 'pointer',
+                transition: 'all 0.3s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.target.style.backgroundColor = '#fde68a';
+                e.target.style.transform = 'scale(1.05)';
+              }}
+              onMouseLeave={(e) => {
+                e.target.style.backgroundColor = '#fef3c7';
+                e.target.style.transform = 'scale(1)';
+              }}
+            >
+              ⚠️ {tomorrowArrivals.length} car{tomorrowArrivals.length > 1 ? 's' : ''} returning TOMORROW
+            </div>
+          );
+        }
+        return null;
+      })()}
+      
+      {/* Arriving Today Alert - RED */}
+      {(() => {
+        const todayArrivals = getArrivingToday();
+        if (todayArrivals.length > 0) {
+          return (
+            <div 
+              onClick={() => {
+                setShowClients(true);
+                setShowReservations(false);
+                setShowClientForm(false);
+                setShowFreePeriods(false);
+                setShowStats(false);
+                setShowCharges(false);
+                setShowCarManagement(false);
+                setShowDocuments(false);
+                setShowOilChanges(false);
+              }}
+              style={{ 
+                backgroundColor: '#fee2e2', 
+                color: '#991b1b', 
+                padding: '6px 12px', 
+                borderRadius: '15px', 
+                fontSize: '12px', 
+                fontWeight: 'bold',
+                border: '2px solid #dc2626', 
+                animation: 'pulse 2s infinite',
+                cursor: 'pointer',
+                transition: 'all 0.3s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.target.style.backgroundColor = '#fecaca';
+                e.target.style.transform = 'scale(1.05)';
+              }}
+              onMouseLeave={(e) => {
+                e.target.style.backgroundColor = '#fee2e2';
+                e.target.style.transform = 'scale(1)';
+              }}
+            >
+              🚨 {todayArrivals.length} car{todayArrivals.length > 1 ? 's' : ''} returning TODAY
             </div>
           );
         }
@@ -2488,6 +3896,8 @@ return (
               setShowStats(false); setShowCharges(false); setShowCarManagement(false);
               setShowDocuments(false); setShowDocumentForm(false);
               setShowOilChanges(false); setShowOilChangeForm(false);
+			   setShowInvoices(false);
+              setShowInvoiceEditForm(false);
             }}
             style={{
               backgroundColor: showReservations ? '#10b981' : 'rgba(16, 185, 129, 0.8)',
@@ -2506,7 +3916,8 @@ return (
               setShowReservations(false); setShowClientForm(false); setShowFreePeriods(false);
               setShowStats(false); setShowCharges(false); setShowCarManagement(false);
               setShowDocuments(false); setShowDocumentForm(false);
-              setShowOilChanges(false); setShowOilChangeForm(false);
+              setShowOilChanges(false); setShowOilChangeForm(false); setShowInvoices(false);
+              setShowInvoiceEditForm(false);
             }}
             style={{
               backgroundColor: showClients ? '#7c3aed' : 'rgba(124, 58, 237, 0.8)',
@@ -2525,7 +3936,8 @@ return (
               setShowReservations(false); setShowClients(false); setShowClientForm(false);
               setShowFreePeriods(false); setShowStats(false); setShowCharges(false);
               setShowDocuments(false); setShowDocumentForm(false);
-              setShowOilChanges(false); setShowOilChangeForm(false);
+              setShowOilChanges(false); setShowOilChangeForm(false); setShowInvoices(false);
+              setShowInvoiceEditForm(false);
             }}
             style={{
               backgroundColor: showCarManagement ? '#8b5cf6' : 'rgba(139, 92, 246, 0.8)',
@@ -2565,7 +3977,8 @@ return (
               setShowFreePeriods(false); setShowCharges(false); setShowChargeForm(false);
               setShowCarManagement(false); setShowCarForm(false); setShowBookingForm(false);
               setShowDocuments(false); setShowDocumentForm(false);
-              setShowOilChanges(false); setShowOilChangeForm(false);
+              setShowOilChanges(false); setShowOilChangeForm(false); setShowInvoices(false);
+              setShowInvoiceEditForm(false);
             }}
             style={{
               backgroundColor: showStats ? '#f59e0b' : 'rgba(245, 158, 11, 0.8)',
@@ -2584,7 +3997,8 @@ return (
               setShowReservations(false); setShowClients(false); setShowClientForm(false);
               setShowFreePeriods(false); setShowStats(false); setShowCarManagement(false);
               setShowDocuments(false); setShowDocumentForm(false);
-              setShowOilChanges(false); setShowOilChangeForm(false);
+              setShowOilChanges(false); setShowOilChangeForm(false); setShowInvoices(false);
+              setShowInvoiceEditForm(false);
             }}
             style={{
               backgroundColor: showCharges ? '#dc2626' : 'rgba(220, 38, 38, 0.8)',
@@ -2640,7 +4054,8 @@ return (
               setShowFreePeriods(false); setShowStats(false); setShowCharges(false);
               setShowCarManagement(false); setShowCarForm(false); setShowBookingForm(false);
               setShowChargeForm(false);
-              setShowOilChanges(false); setShowOilChangeForm(false);
+              setShowOilChanges(false); setShowOilChangeForm(false); setShowInvoices(false);
+              setShowInvoiceEditForm(false);
               
               if (!showDocuments) {
                 await loadDocuments();
@@ -2656,7 +4071,42 @@ return (
           >
             📄 Documents
           </button>
-
+		  <button
+  onClick={async () => {
+    // Close EVERYTHING first
+    setShowReservations(false);
+    setShowClients(false);
+    setShowClientForm(false);
+    setShowFreePeriods(false);
+    setShowStats(false);
+    setShowCharges(false);
+    setShowChargeForm(false);
+    setShowCarManagement(false);
+    setShowCarForm(false);
+    setShowBookingForm(false);
+    setShowDocuments(false);
+    setShowDocumentForm(false);
+    setShowOilChanges(false);
+    setShowOilChangeForm(false);
+	setShowInvoices(false);
+    setShowInvoiceEditForm(false);
+    
+    // Then open ONLY invoices
+    setShowInvoices(true);
+    
+    // Load invoice data
+    await loadInvoices();
+  }}
+  style={{
+    backgroundColor: showInvoices ? '#8b5cf6' : 'rgba(139, 92, 246, 0.8)',
+    color: 'white', border: 'none', padding: '8px 12px',
+    borderRadius: '8px', cursor: 'pointer', fontSize: '13px',
+    fontWeight: '500', transition: 'all 0.3s ease',
+    boxShadow: showInvoices ? '0 4px 12px rgba(139, 92, 246, 0.4)' : 'none'
+  }}
+>
+  🧾 Factures
+</button>
           <button
             onClick={async () => {
               setShowOilChanges(!showOilChanges);
@@ -2664,6 +4114,9 @@ return (
               setShowFreePeriods(false); setShowStats(false); setShowCharges(false);
               setShowCarManagement(false); setShowCarForm(false); setShowBookingForm(false);
               setShowChargeForm(false); setShowDocuments(false); setShowDocumentForm(false);
+			   setShowInvoices(false);
+              setShowInvoiceEditForm(false);
+			  
               
               if (!showOilChanges) {
                 await loadOilChanges();
@@ -2806,6 +4259,86 @@ return (
     {isCurrentlyRented ? 'Currently Rented' : canDelete ? 'Available' : 'Has Bookings'}
   </span>
 </td>
+{/* Photos Column */}
+                        <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+                          {car.photos && car.photos.length > 0 ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'center' }}>
+                              <div style={{ display: 'flex', gap: '5px', marginBottom: '5px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                                {car.photos.slice(0, 2).map((photo, photoIndex) => (
+                                  <img 
+                                    key={photoIndex}
+                                    src={photo} 
+                                    alt={`${car.name} ${photoIndex + 1}`}
+                                    style={{ 
+                                      width: '40px', 
+                                      height: '40px', 
+                                      objectFit: 'cover', 
+                                      borderRadius: '5px',
+                                      border: '1px solid #d1d5db',
+                                      cursor: 'pointer'
+                                    }}
+                                    onClick={() => window.open(photo, '_blank')}
+                                    title="Click to view full size"
+                                  />
+                                ))}
+                              </div>
+                              <span style={{ fontSize: '11px', color: '#059669', fontWeight: 'bold' }}>
+                                📸 {car.photos.length} photo{car.photos.length > 1 ? 's' : ''}
+                              </span>
+                              <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', justifyContent: 'center' }}>
+  <button
+    onClick={() => shareCarOnWhatsApp(car)}
+    style={{
+      backgroundColor: '#25D366', 
+      color: 'white', 
+      border: 'none', 
+      padding: '5px 10px',
+      borderRadius: '5px', 
+      cursor: 'pointer', 
+      fontSize: '11px', 
+      fontWeight: 'bold',
+      display: 'flex', 
+      alignItems: 'center', 
+      gap: '3px',
+      transition: 'background-color 0.2s'
+    }}
+    onMouseEnter={(e) => e.target.style.backgroundColor = '#20BA5A'}
+    onMouseLeave={(e) => e.target.style.backgroundColor = '#25D366'}
+    title="Share on WhatsApp"
+  >
+    💬
+  </button>
+  
+  <button
+    onClick={() => downloadCarPhotos(car)}
+    style={{
+      backgroundColor: '#3b82f6', 
+      color: 'white', 
+      border: 'none', 
+      padding: '5px 10px',
+      borderRadius: '5px', 
+      cursor: 'pointer', 
+      fontSize: '11px', 
+      fontWeight: 'bold',
+      display: 'flex', 
+      alignItems: 'center', 
+      gap: '3px',
+      transition: 'background-color 0.2s'
+    }}
+    onMouseEnter={(e) => e.target.style.backgroundColor = '#2563eb'}
+    onMouseLeave={(e) => e.target.style.backgroundColor = '#3b82f6'}
+    title="Download photos"
+  >
+    📥
+  </button>
+</div>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: '11px', color: '#9ca3af' }}>No photos</span>
+                          )}
+                        </td>
+
+                        {/* Actions Column */}
                         <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
                           <div style={{ display: 'flex', gap: '5px', justifyContent: 'center' }}>
                             <button
@@ -2847,21 +4380,25 @@ return (
               <h2 style={{ margin: 0, color: '#1e3a8a' }}>
                 {editingCar ? '✏️ Edit Car' : '🚗 Add New Car'}
               </h2>
-              <button
-                onClick={() => {
-                  setShowCarForm(false);
-                  setEditingCar(null);
-                setCarFormData({
-  name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline'
-});
-                }}
-                style={{
-                  backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
-                  borderRadius: '5px', cursor: 'pointer'
-                }}
-              >
-                ✕ Cancel
-              </button>
+             <button
+  onClick={() => {
+    setShowCarForm(false);
+    setEditingCar(null);
+    setCarFormData({
+      name: '', plate_number: '', price: 0, seats: 5, fuel: 'Gasoline', photos: []
+    });
+    
+    // Clear photo states
+    setPhotoFiles([]);
+    setPhotoPreviewUrls([]);
+  }}
+  style={{
+    backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
+    borderRadius: '5px', cursor: 'pointer'
+  }}
+>
+  ✕ Cancel
+</button>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px' }}>
@@ -2951,6 +4488,92 @@ return (
                   <option value="Hybrid">Hybrid</option>
                 </select>
               </div>
+			{/* Photo Upload Section */}
+              <div style={{ gridColumn: '1 / -1', marginTop: '10px' }}>
+                <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+                  Car Photos (Max 4)
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={handlePhotoSelect}
+                  style={{
+                    width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+                    fontSize: '14px'
+                  }}
+                />
+                <div style={{ fontSize: '12px', color: '#6b7280', marginTop: '5px' }}>
+                  Upload up to 4 photos. Accepted formats: JPG, PNG, WEBP
+                </div>
+              </div>
+
+              {/* Photo Previews */}
+              {photoPreviewUrls.length > 0 && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ display: 'block', marginBottom: '10px', fontWeight: 'bold', color: '#374151' }}>
+                    Photo Previews:
+                  </label>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '10px' }}>
+                    {photoPreviewUrls.map((url, index) => (
+                      <div key={index} style={{ 
+                        position: 'relative', 
+                        border: '2px solid #d1d5db', 
+                        borderRadius: '8px', 
+                        overflow: 'hidden',
+                        backgroundColor: '#f9fafb'
+                      }}>
+                        <img 
+                          src={url} 
+                          alt={`Preview ${index + 1}`} 
+                          style={{ 
+                            width: '100%', 
+                            height: '150px', 
+                            objectFit: 'cover',
+                            display: 'block'
+                          }} 
+                        />
+                        {photoFiles.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => removePhoto(index)}
+                            style={{
+                              position: 'absolute', 
+                              top: '5px', 
+                              right: '5px', 
+                              backgroundColor: '#ef4444',
+                              color: 'white', 
+                              border: 'none', 
+                              borderRadius: '50%', 
+                              width: '28px', 
+                              height: '28px',
+                              cursor: 'pointer', 
+                              fontSize: '16px', 
+                              fontWeight: 'bold',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                            }}
+                            title="Remove photo"
+                          >
+                            ✕
+                          </button>
+                        )}
+                        <div style={{ 
+                          padding: '5px', 
+                          fontSize: '11px', 
+                          color: '#6b7280', 
+                          textAlign: 'center',
+                          backgroundColor: '#f3f4f6'
+                        }}>
+                          Photo {index + 1}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div style={{ marginTop: '20px', textAlign: 'center' }}>
@@ -2997,27 +4620,38 @@ return (
       </div>
     </div>
 
-    {/* Alert Section for Upcoming Reservations */}
+    {/* Alert Section for Upcoming Reservations - THIS IS THE NEW CODE */}
     {(() => {
-      const upcoming = getUpcomingReservations();
+      const now = new Date();
+      const localDate = new Date(now.getTime() - (now.getTimezoneOffset() * 60000));
+      const todayStr = localDate.toISOString().split('T')[0];
       
-      if (upcoming.length > 0) {
+      const twoDaysDate = new Date(localDate);
+      twoDaysDate.setDate(twoDaysDate.getDate() + 2);
+      const twoDaysStr = twoDaysDate.toISOString().split('T')[0];
+      
+      const upcomingReservations = [];
+      Object.values(bookings).forEach(carBookings => {
+        carBookings.forEach(booking => {
+          if (booking.start >= todayStr && booking.start <= twoDaysStr) {
+            upcomingReservations.push(booking);
+          }
+        });
+      });
+      
+      if (upcomingReservations.length > 0) {
         return (
           <div style={{ marginBottom: '20px' }}>
-            <div style={{ backgroundColor: '#fef3c7', border: '1px solid #f59e0b', borderRadius: '8px', padding: '15px' }}>
-              <h4 style={{ color: '#d97706', margin: '0 0 10px 0' }}>
-                🚨 UPCOMING RESERVATIONS - NEXT 2 DAYS ({upcoming.length})
+            <div style={{ backgroundColor: '#dbeafe', border: '1px solid #3b82f6', borderRadius: '8px', padding: '15px' }}>
+              <h4 style={{ color: '#1e40af', margin: '0 0 10px 0' }}>
+                🚨 UPCOMING RESERVATIONS - NEXT 2 DAYS ({upcomingReservations.length})
               </h4>
-              {upcoming.map(reservation => (
-                <div key={reservation.id} style={{ fontSize: '14px', color: '#92400e', marginBottom: '8px', padding: '8px', backgroundColor: '#fffbeb', borderRadius: '4px' }}>
+              {upcomingReservations.map(reservation => (
+                <div key={reservation.id} style={{ fontSize: '14px', color: '#1e40af', marginBottom: '8px', padding: '8px', backgroundColor: '#f0f9ff', borderRadius: '4px' }}>
                   <strong>{reservation.carName}</strong> - {reservation.customer.name}
                   <br />
                   📅 {formatDate(reservation.start)} 
-                  {reservation.daysUntilStart === 0 && <span style={{ color: '#dc2626', fontWeight: 'bold' }}> (TODAY!)</span>}
-                  {reservation.daysUntilStart === 1 && <span style={{ color: '#d97706', fontWeight: 'bold' }}> (TOMORROW)</span>}
-                  {reservation.daysUntilStart === 2 && <span style={{ color: '#059669', fontWeight: 'bold' }}> (In 2 days)</span>}
-                  <br />
-                  📞 {reservation.customer.phone || 'No phone'} 
+                  {reservation.customer.phone && ` • 📞 ${reservation.customer.phone}`}
                   {reservation.customer.arrivalTime && ` • ⏰ ${reservation.customer.arrivalTime}`}
                 </div>
               ))}
@@ -3034,7 +4668,7 @@ return (
         <p>No reservations found. Start by booking a car!</p>
       </div>
     ) : (
-      <div style={{ display: 'grid', gap: '15px' }}>
+	<div style={{ display: 'grid', gap: '15px' }}>
         {getAllReservations().map(reservation => {
           const isToday = reservation.daysUntilStart === 0;
           const isTomorrow = reservation.daysUntilStart === 1;
@@ -3124,9 +4758,18 @@ return (
         {showClients && !showClientForm && (
           <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ margin: 0, color: '#1e3a8a' }}>👥 Client Management ({clients.length})</h2>
+              <h2 style={{ margin: 0, color: '#1e3a8a' }}>
+  👥 Client Management ({clients.length}) </h2>
               <div style={{ display: 'flex', gap: '10px' }}>
-             
+             <button
+                  onClick={exportClientsToExcel}
+                  style={{
+                    backgroundColor: '#059669', color: 'white', border: 'none', padding: '10px 20px',
+                    borderRadius: '5px', cursor: 'pointer', fontSize: '14px'
+                  }}
+                >
+                  📊 Export Clients
+                </button>
                 <button
                   onClick={() => setShowClientForm(true)}
                   style={{
@@ -3148,144 +4791,598 @@ return (
               </div>
             </div>
 
-            {clients.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '40px', color: '#6b7280' }}>
-                <div style={{ fontSize: '48px', marginBottom: '10px' }}>👥</div>
-                <p>No clients found. Add your first client to get started!</p>
-                <button
-                  onClick={() => setShowClientForm(true)}
-                  style={{
-                    backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '10px 20px',
-                    borderRadius: '5px', cursor: 'pointer', marginTop: '10px'
-                  }}
-                >
-                  Add First Client
-                </button>
+            {/* Color Legend */}
+            <div style={{ 
+              display: 'flex', 
+              gap: '20px', 
+              marginBottom: '15px', 
+              padding: '12px', 
+              backgroundColor: '#f9fafb', 
+              borderRadius: '8px',
+              border: '1px solid #e5e7eb',
+              flexWrap: 'wrap'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ width: '20px', height: '20px', backgroundColor: '#fee2e2', border: '2px solid #dc2626', borderRadius: '4px' }}></div>
+                <span style={{ fontSize: '14px', color: '#374151', fontWeight: '500' }}>🚨 Returning Today (Red)</span>
               </div>
-            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ width: '20px', height: '20px', backgroundColor: '#fef3c7', border: '2px solid #f59e0b', borderRadius: '4px' }}></div>
+                <span style={{ fontSize: '14px', color: '#374151', fontWeight: '500' }}>⚠️ Returning Tomorrow (Yellow)</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <input type="checkbox" checked disabled style={{ transform: 'scale(1.2)' }} />
+                <span style={{ fontSize: '14px', color: '#374151', fontWeight: '500' }}>Check to dismiss alert</span>
+              </div>
+            </div>
+{/* Search and Filter Section */}
+    <div style={{ 
+      backgroundColor: '#f9fafb', 
+      padding: '20px', 
+      borderRadius: '10px', 
+      marginBottom: '20px',
+      border: '1px solid #e5e7eb'
+    }}>
+      <h3 style={{ margin: '0 0 15px 0', color: '#1e3a8a', fontSize: '16px' }}>🔍 Search & Filter Clients</h3>
+      
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px' }}>
+        {/* Search by Name */}
+        <div>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151', fontSize: '13px' }}>
+            👤 Client Name
+          </label>
+          <input
+            type="text"
+            value={clientSearchTerm}
+            onChange={(e) => setClientSearchTerm(e.target.value)}
+            placeholder="Search by name..."
+            style={{
+              width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px'
+            }}
+          />
+        </div>
+
+        {/* Filter by Car */}
+        <div>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151', fontSize: '13px' }}>
+            🚗 Car
+          </label>
+          <select
+            value={clientCarFilter}
+            onChange={(e) => setClientCarFilter(e.target.value)}
+            style={{
+              width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px'
+            }}
+          >
+            <option value="">All Cars</option>
+            {[...new Set(clients.map(c => c.car_name))].sort().map(carName => (
+              <option key={carName} value={carName}>{carName}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Filter by Payment Status */}
+        <div>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151', fontSize: '13px' }}>
+            💰 Payment
+          </label>
+          <select
+            value={clientPaymentFilter}
+            onChange={(e) => setClientPaymentFilter(e.target.value)}
+            style={{
+              width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px'
+            }}
+          >
+            <option value="all">All Payments</option>
+            <option value="paid">Paid Full</option>
+            <option value="partial">Partial Payment</option>
+            <option value="unpaid">Unpaid</option>
+          </select>
+        </div>
+
+        {/* Filter by Status */}
+        <div>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151', fontSize: '13px' }}>
+            📊 Status
+          </label>
+          <select
+            value={clientStatusFilter}
+            onChange={(e) => setClientStatusFilter(e.target.value)}
+            style={{
+              width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px'
+            }}
+          >
+            <option value="all">All Status</option>
+            <option value="pending">Pending</option>
+            <option value="active">Active</option>
+            <option value="completed">Completed</option>
+            <option value="overdue">Overdue Payment</option>
+          </select>
+        </div>
+
+        {/* Filter by Date Range - Start */}
+        <div>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151', fontSize: '13px' }}>
+            📅 From Date
+          </label>
+          <input
+            type="date"
+            value={clientDateFilter.start}
+            onChange={(e) => setClientDateFilter(prev => ({...prev, start: e.target.value}))}
+            style={{
+              width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px'
+            }}
+          />
+        </div>
+
+        {/* Filter by Date Range - End */}
+        <div>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151', fontSize: '13px' }}>
+            📅 To Date
+          </label>
+          <input
+            type="date"
+            value={clientDateFilter.end}
+            onChange={(e) => setClientDateFilter(prev => ({...prev, end: e.target.value}))}
+            style={{
+              width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px'
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Clear Filters Button */}
+      <div style={{ marginTop: '15px', display: 'flex', gap: '10px' }}>
+        <button
+          onClick={() => {
+            setClientSearchTerm('');
+            setClientCarFilter('');
+            setClientPaymentFilter('all');
+            setClientStatusFilter('all');
+            setClientDateFilter({ start: '', end: '' });
+          }}
+          style={{
+            backgroundColor: '#6b7280', color: 'white', border: 'none', padding: '8px 16px',
+            borderRadius: '5px', cursor: 'pointer', fontSize: '13px', fontWeight: 'bold'
+          }}
+        >
+          🔄 Clear All Filters
+        </button>
+        
+        {/* Show active filter count */}
+        {(() => {
+          const activeFilters = [
+            clientSearchTerm,
+            clientCarFilter,
+            clientPaymentFilter !== 'all',
+            clientStatusFilter !== 'all',
+            clientDateFilter.start,
+            clientDateFilter.end
+          ].filter(Boolean).length;
+          
+          if (activeFilters > 0) {
+            return (
+              <span style={{ 
+                padding: '8px 16px', 
+                backgroundColor: '#dbeafe', 
+                color: '#1e40af',
+                borderRadius: '5px',
+                fontSize: '13px',
+                fontWeight: 'bold'
+              }}>
+                {activeFilters} filter{activeFilters > 1 ? 's' : ''} active
+              </span>
+            );
+          }
+          return null;
+        })()}
+      </div>
+    </div>
+            {(() => {
+  // This will check if there are any clients after filtering
+  const now = new Date();
+  const localDate = new Date(now.getTime() - (now.getTimezoneOffset() * 60000));
+  const todayStr = localDate.toISOString().split('T')[0];
+  
+  const tomorrowDate = new Date(localDate);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrowStr = tomorrowDate.toISOString().split('T')[0];
+  
+  // Apply all filters
+  let filteredClients = [...clients];
+
+  if (clientSearchTerm) {
+    filteredClients = filteredClients.filter(client =>
+      client.client_name.toLowerCase().includes(clientSearchTerm.toLowerCase())
+    );
+  }
+
+  if (clientCarFilter) {
+    filteredClients = filteredClients.filter(client =>
+      client.car_name === clientCarFilter
+    );
+  }
+
+  if (clientPaymentFilter !== 'all') {
+    filteredClients = filteredClients.filter(client => {
+      if (clientPaymentFilter === 'paid') return client.full_payment;
+      if (clientPaymentFilter === 'partial') return client.advance_payment > 0 && !client.full_payment;
+      if (clientPaymentFilter === 'unpaid') return !client.advance_payment && !client.full_payment;
+      return true;
+    });
+  }
+
+  if (clientStatusFilter !== 'all') {
+    filteredClients = filteredClients.filter(client => {
+      const now = new Date();
+      const start = new Date(client.start_date);
+      const end = new Date(client.end_date);
+      
+      if (clientStatusFilter === 'pending') return now < start;
+      if (clientStatusFilter === 'active') return now >= start && now <= end;
+      if (clientStatusFilter === 'completed') return now > end && client.full_payment;
+      if (clientStatusFilter === 'overdue') return now > end && !client.full_payment;
+      return true;
+    });
+  }
+
+  if (clientDateFilter.start || clientDateFilter.end) {
+    filteredClients = filteredClients.filter(client => {
+      const startMatch = !clientDateFilter.start || client.start_date >= clientDateFilter.start;
+      const endMatch = !clientDateFilter.end || client.end_date <= clientDateFilter.end;
+      return startMatch && endMatch;
+    });
+  }
+
+  // Check if no results after filtering
+  if (filteredClients.length === 0) {
+    return (
+      <div style={{ textAlign: 'center', padding: '40px', color: '#6b7280' }}>
+        <div style={{ fontSize: '48px', marginBottom: '10px' }}>
+          {clients.length === 0 ? '👥' : '🔍'}
+        </div>
+        {clients.length === 0 ? (
+          <>
+            <p>No clients found. Add your first client to get started!</p>
+            <button
+              onClick={() => setShowClientForm(true)}
+              style={{
+                backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '10px 20px',
+                borderRadius: '5px', cursor: 'pointer', marginTop: '10px'
+              }}
+            >
+              Add First Client
+            </button>
+          </>
+        ) : (
+          <>
+            <p>No clients match your filters.</p>
+            <button
+              onClick={() => {
+                setClientSearchTerm('');
+                setClientCarFilter('');
+                setClientPaymentFilter('all');
+                setClientStatusFilter('all');
+                setClientDateFilter({ start: '', end: '' });
+              }}
+              style={{
+                backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '10px 20px',
+                borderRadius: '5px', cursor: 'pointer', marginTop: '10px'
+              }}
+            >
+              🔄 Clear Filters
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+  
+  return (
               <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
-                  <thead>
-                    <tr style={{ backgroundColor: '#f3f4f6' }}>
-                      <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Client</th>
-                      <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Phone</th>
-                      <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Car</th>
-                      <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Rental Period</th>
-                      <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Amount</th>
-                      <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Payment</th>
-                      <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Status</th>
-                      <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Actions</th>
-                    </tr>
-                  </thead>
+                <thead>
+  <tr style={{ backgroundColor: '#f3f4f6' }}>
+    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db', width: '60px' }}>Alert</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Client Name</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Phone</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Car</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Remarks</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Rental Period</th>
+    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Amount</th>
+    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Payment</th>
+    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Status</th>
+    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Actions</th>
+  </tr>
+</thead>
                   <tbody>
-                    {clients.map((client, index) => {
-                      const currentDate = new Date();
-                      const endDate = new Date(client.end_date);
-                      const startDate = new Date(client.start_date);
-                      
-                      let status = '';
-                      let statusColor = '';
-                      if (currentDate < startDate) {
-                        status = 'PENDING';
-                        statusColor = '#f59e0b';
-                      } else if (currentDate >= startDate && currentDate <= endDate) {
-                        status = 'ACTIVE';
-                        statusColor = '#10b981';
-                      } else if (currentDate > endDate && client.full_payment) {
-                        status = 'COMPLETED';
-                        statusColor = '#6b7280';
-                      } else if (currentDate > endDate && !client.full_payment) {
-                        status = 'OVERDUE PAYMENT';
-                        statusColor = '#ef4444';
-                      }
-                      
-                      const paymentStatus = client.full_payment ? 'Paid Full' : 
-                                           client.advance_payment > 0 ? 'Partial' : 'Unpaid';
-                      const paymentColor = client.full_payment ? '#10b981' : 
-                                          client.advance_payment > 0 ? '#f59e0b' : '#ef4444';
+  {(() => {
+    const now = new Date();
+    const localDate = new Date(now.getTime() - (now.getTimezoneOffset() * 60000));
+    const todayStr = localDate.toISOString().split('T')[0];
+    
+    const tomorrowDate = new Date(localDate);
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+    const tomorrowStr = tomorrowDate.toISOString().split('T')[0];
+    
+    // STEP 1: FILTER clients first
+    let filteredClients = [...clients];
 
-                      return (
-                        <tr key={client.id} style={{ backgroundColor: index % 2 === 0 ? '#ffffff' : '#f9fafb' }}>
-                          <td style={{ padding: '12px', border: '1px solid #d1d5db', fontWeight: 'bold' }}>
-                            {client.client_name}
-                          </td>
-                          <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
-                            {client.phone || 'N/A'}
-                          </td>
-                          <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
-                            {client.car_name}
-                          </td>
-                          <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
-                            <div>{formatDateTime(client.start_date, client.start_time)}</div>
-                            <div style={{ fontSize: '12px', color: '#6b7280' }}>
-                              to {formatDateTime(client.end_date, client.end_time)}
-                            </div>
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>
-                            <div style={{ fontWeight: 'bold' }}>{client.total_amount || 0} DHS</div>
-                            {client.advance_payment > 0 && (
-                              <div style={{ fontSize: '12px', color: '#6b7280' }}>
-                                Paid: {client.advance_payment} DHS
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
-                            <span style={{
-                              backgroundColor: paymentColor === '#10b981' ? '#dcfce7' : 
-                                             paymentColor === '#f59e0b' ? '#fef3c7' : '#fee2e2',
-                              color: paymentColor,
-                              padding: '4px 8px',
-                              borderRadius: '12px',
-                              fontSize: '12px',
-                              fontWeight: 'bold'
-                            }}>
-                              {paymentStatus}
-                            </span>
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
-                            <span style={{
-                              backgroundColor: statusColor === '#10b981' ? '#dcfce7' : 
-                                             statusColor === '#f59e0b' ? '#fef3c7' : 
-                                             statusColor === '#6b7280' ? '#f3f4f6' : '#fee2e2',
-                              color: statusColor,
-                              padding: '4px 8px',
-                              borderRadius: '12px',
-                              fontSize: '11px',
-                              fontWeight: 'bold'
-                            }}>
-                              {status}
-                            </span>
-                          </td>
-                          <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
-                            <div style={{ display: 'flex', gap: '5px', justifyContent: 'center' }}>
-                              <button
-                                onClick={() => handleEditClient(client)}
-                                style={{
-                                  backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '5px 10px',
-                                  borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
-                                }}
-                              >
-                                ✏️ Edit
-                              </button>
-                              <button
-                                onClick={() => handleDeleteClient(client)}
-                                style={{
-                                  backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '5px 10px',
-                                  borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
-                                }}
-                              >
-                                🗑️ Delete
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
+    // Filter by search term (client name)
+    if (clientSearchTerm) {
+      filteredClients = filteredClients.filter(client =>
+        client.client_name.toLowerCase().includes(clientSearchTerm.toLowerCase())
+      );
+    }
+
+    // Filter by car
+    if (clientCarFilter) {
+      filteredClients = filteredClients.filter(client =>
+        client.car_name === clientCarFilter
+      );
+    }
+
+    // Filter by payment status
+    if (clientPaymentFilter !== 'all') {
+      filteredClients = filteredClients.filter(client => {
+        if (clientPaymentFilter === 'paid') return client.full_payment;
+        if (clientPaymentFilter === 'partial') return client.advance_payment > 0 && !client.full_payment;
+        if (clientPaymentFilter === 'unpaid') return !client.advance_payment && !client.full_payment;
+        return true;
+      });
+    }
+
+    // Filter by rental status
+    if (clientStatusFilter !== 'all') {
+      filteredClients = filteredClients.filter(client => {
+        const now = new Date();
+        const start = new Date(client.start_date);
+        const end = new Date(client.end_date);
+        
+        if (clientStatusFilter === 'pending') return now < start;
+        if (clientStatusFilter === 'active') return now >= start && now <= end;
+        if (clientStatusFilter === 'completed') return now > end && client.full_payment;
+        if (clientStatusFilter === 'overdue') return now > end && !client.full_payment;
+        return true;
+      });
+    }
+
+    // Filter by date range
+    if (clientDateFilter.start || clientDateFilter.end) {
+      filteredClients = filteredClients.filter(client => {
+        const startMatch = !clientDateFilter.start || client.start_date >= clientDateFilter.start;
+        const endMatch = !clientDateFilter.end || client.end_date <= clientDateFilter.end;
+        return startMatch && endMatch;
+      });
+    }
+
+    // STEP 2: SORT the filtered clients
+    const sortedClients = filteredClients.sort((a, b) => {
+      const aCompleted = a.full_payment && dismissedAlerts[a.id] && a.end_date <= todayStr;
+      const bCompleted = b.full_payment && dismissedAlerts[b.id] && b.end_date <= todayStr;
+      
+      // Completed goes to bottom
+      if (aCompleted && !bCompleted) return 1;
+      if (!aCompleted && bCompleted) return -1;
+      
+      // Within same group, sort by end_date (most recent first)
+      return new Date(b.end_date) - new Date(a.end_date);
+    });
+    
+    return sortedClients.map((client, index) => {
+      const currentDate = new Date();
+      const endDate = new Date(client.end_date);
+      const startDate = new Date(client.start_date);
+      
+      // Check if returning today or tomorrow (using END_DATE)
+      const isReturningToday = client.end_date === todayStr;
+      const isReturningTomorrow = client.end_date === tomorrowStr;
+      const isDismissed = dismissedAlerts[client.id];
+      
+      // Check if operation is fully completed
+      const isFullyCompleted = client.full_payment && dismissedAlerts[client.id] && client.end_date <= todayStr;
+      
+      let status = '';
+      let statusColor = '';
+      if (currentDate < startDate) {
+        status = 'PENDING';
+        statusColor = '#f59e0b';
+      } else if (currentDate >= startDate && currentDate <= endDate) {
+        status = 'ACTIVE';
+        statusColor = '#10b981';
+      } else if (currentDate > endDate && client.full_payment) {
+        status = 'COMPLETED';
+        statusColor = '#6b7280';
+      } else if (currentDate > endDate && !client.full_payment) {
+        status = 'OVERDUE PAYMENT';
+        statusColor = '#ef4444';
+      }
+      
+      const paymentStatus = client.full_payment ? 'Paid Full' : 
+                           client.advance_payment > 0 ? 'Partial' : 'Unpaid';
+      const paymentColor = client.full_payment ? '#10b981' : 
+                          client.advance_payment > 0 ? '#f59e0b' : '#ef4444';
+
+      // Determine row background color based on status
+      let rowBgColor = index % 2 === 0 ? '#ffffff' : '#f9fafb';
+      
+      if (isFullyCompleted) {
+        // GREEN for fully completed operations
+        rowBgColor = '#dcfce7';
+      } else if (isReturningToday && !isDismissed) {
+        // RED for returning today
+        rowBgColor = '#fee2e2';
+      } else if (isReturningTomorrow && !isDismissed) {
+        // YELLOW for returning tomorrow
+        rowBgColor = '#fef3c7';
+      }
+  return (
+    <tr key={client.id} style={{ backgroundColor: rowBgColor, transition: 'background-color 0.3s ease' }}>
+      {/* Alert Checkbox Column */}
+      <td style={{ padding: '12px', border: '1px solid #d1d5db', textAlign: 'center', verticalAlign: 'middle' }}>
+        {(isReturningToday || isReturningTomorrow) && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px' }}>
+            <input
+              type="checkbox"
+              checked={isDismissed || false}
+              onChange={() => toggleAlertDismiss(client.id)}
+              style={{ 
+                transform: 'scale(1.3)', 
+                cursor: 'pointer',
+                accentColor: isReturningToday ? '#dc2626' : '#f59e0b'
+              }}
+              title={isDismissed ? "Click to show alert again" : "Click to dismiss alert"}
+            />
+            <span style={{ 
+              fontSize: '10px', 
+              color: isReturningToday ? '#dc2626' : '#d97706',
+              fontWeight: 'bold',
+              textDecoration: isDismissed ? 'line-through' : 'none'
+            }}>
+              {isReturningToday ? 'TODAY' : 'TOMORROW'}
+            </span>
           </div>
+        )}
+      </td>
+      
+      {/* Client Name Column with Visual Indicator */}
+      <td style={{ padding: '12px', border: '1px solid #d1d5db', fontWeight: 'bold' }}>
+        {client.client_name}
+        {isReturningToday && !isDismissed && (
+          <div style={{ 
+            fontSize: '10px', 
+            color: '#dc2626', 
+            fontWeight: 'bold', 
+            marginTop: '3px',
+            animation: 'pulse 2s infinite'
+          }}>
+            🚨 RETURNING TODAY
+          </div>
+        )}
+        {isReturningTomorrow && !isDismissed && (
+          <div style={{ 
+            fontSize: '10px', 
+            color: '#d97706', 
+            fontWeight: 'bold', 
+            marginTop: '3px'
+          }}>
+            ⚠️ RETURNING TOMORROW
+          </div>
+        )}
+      </td>
+      
+      {/* Phone Column */}
+      <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
+        {client.phone || 'N/A'}
+      </td>
+      
+      {/* Car Column */}
+      <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
+        {client.car_name}
+      </td>
+      <td style={{ padding: '12px', border: '1px solid #d1d5db', fontSize: '12px', color: '#6b7280', maxWidth: '200px' }}>
+  {client.remarks || 'N/A'}
+</td>
+      {/* Rental Period Column */}
+      <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
+        <div>{formatDateTime(client.start_date, client.start_time)}</div>
+        <div style={{ fontSize: '12px', color: '#6b7280' }}>
+          to {formatDateTime(client.end_date, client.end_time)}
+        </div>
+      </td>
+      
+      {/* Amount Column */}
+      <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>
+        <div style={{ fontWeight: 'bold' }}>{client.total_amount || 0} DHS</div>
+        {client.advance_payment > 0 && (
+          <div style={{ fontSize: '12px', color: '#6b7280' }}>
+            Paid: {client.advance_payment} DHS
+          </div>
+        )}
+      </td>
+      
+      {/* Payment Column */}
+      <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+        <span style={{
+          backgroundColor: paymentColor === '#10b981' ? '#dcfce7' : 
+                         paymentColor === '#f59e0b' ? '#fef3c7' : '#fee2e2',
+          color: paymentColor,
+          padding: '4px 8px',
+          borderRadius: '12px',
+          fontSize: '12px',
+          fontWeight: 'bold'
+        }}>
+          {paymentStatus}
+        </span>
+      </td>
+      
+      {/* Status Column */}
+      <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+        <span style={{
+          backgroundColor: statusColor === '#10b981' ? '#dcfce7' : 
+                         statusColor === '#f59e0b' ? '#fef3c7' : 
+                         statusColor === '#6b7280' ? '#f3f4f6' : '#fee2e2',
+          color: statusColor,
+          padding: '4px 8px',
+          borderRadius: '12px',
+          fontSize: '11px',
+          fontWeight: 'bold'
+        }}>
+          {status}
+        </span>
+      </td>
+      
+      {/* Actions Column */}
+      <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+        <div style={{ display: 'flex', gap: '5px', justifyContent: 'center' }}>
+          <button
+            onClick={() => handleEditClient(client)}
+            style={{
+              backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '5px 10px',
+              borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
+            }}
+          >
+            ✏️ Edit
+          </button>
+	<button
+  onClick={async () => {
+    const invoiceNumber = await generateInvoiceNumber(); // 👈 Add 'await'
+    await generateInvoicePDF(client, invoiceNumber);
+  }}
+  style={{
+    backgroundColor: '#8b5cf6', color: 'white', border: 'none', padding: '5px 10px',
+    borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
+  }}
+>
+  🧾 Facture
+</button>
+          <button
+            onClick={() => handleDeleteClient(client)}
+            style={{
+              backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '5px 10px',
+              borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
+            }}
+          >
+            🗑️ Delete
+          </button>
+        </div>
+				</td>
+				</tr>
+				);
+				});
+				})()}
+				</tbody>
+        </table>
+      </div>
+    );
+  })()}
+</div>
         )}
 
         {/* Client Form */}
@@ -3300,9 +5397,9 @@ return (
                   setShowClientForm(false);
                   setEditingClient(null);
                   setClientFormData({
-                    clientName: '', phone: '', carName: '', startDate: '', startTime: '', endDate: '', endTime: '',
-                    totalAmount: 0, advancePayment: 0, fullPayment: false
-                  });
+  clientName: '', phone: '', carName: '', plateNumber: '', startDate: '', startTime: '', endDate: '', endTime: '',
+  totalAmount: 0, advancePayment: 0, fullPayment: false, remarks: ''
+});
                 }}
                 style={{
                   backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
@@ -3345,7 +5442,21 @@ return (
                   placeholder="+212600000000"
                 />
               </div>
-
+<div>
+  <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+    ICE (Société) - Optionnel
+  </label>
+  <input
+    type="text"
+    value={clientFormData.ice}
+    onChange={(e) => setClientFormData(prev => ({...prev, ice: e.target.value}))}
+    style={{
+      width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+      fontSize: '14px'
+    }}
+    placeholder="ICE de la société (optionnel)"
+  />
+</div>
               <div>
                 <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
                   Car *
@@ -3518,7 +5629,20 @@ return (
                 )}
               </div>
             </div>
-
+<div style={{ gridColumn: '1 / -1' }}>
+                <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+                  Remarks / Notes
+                </label>
+                <textarea
+                  value={clientFormData.remarks}
+                  onChange={(e) => setClientFormData(prev => ({...prev, remarks: e.target.value}))}
+                  style={{
+                    width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+                    fontSize: '14px', height: '80px', resize: 'vertical'
+                  }}
+                  placeholder="Additional notes or remarks about this client..."
+                />
+              </div>
             <div style={{ marginTop: '20px', textAlign: 'center' }}>
               <button
                 onClick={handleClientSubmit}
@@ -3536,623 +5660,487 @@ return (
         )}
 
    {/* Statistics View */}
-        {showStats && (
-          <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h2 style={{ margin: 0, color: '#1e3a8a' }}>
-                📊 Business Analytics Dashboard {selectedYear === 'all' ? '(All Years)' : `(${selectedYear})`}
-              </h2>
-              <button
-                onClick={() => setShowStats(false)}
-                style={{
-                  backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
-                  borderRadius: '5px', cursor: 'pointer'
-                }}
-              >
-                ✕ Close
-              </button>
-            </div>
+{showStats && (
+  <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <h2 style={{ margin: 0, color: '#1e3a8a' }}>
+        📊 Business Analytics Dashboard
+      </h2>
+      <button
+        onClick={() => setShowStats(false)}
+        style={{
+          backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
+          borderRadius: '5px', cursor: 'pointer'
+        }}
+      >
+        ✕ Close
+      </button>
+    </div>
 
-             {/* Year Filter Section */}
-            <div style={{ marginBottom: '20px', padding: '15px', backgroundColor: '#f3f4f6', borderRadius: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '15px', flexWrap: 'wrap' }}>
-                <span style={{ fontWeight: 'bold', color: '#374151' }}>📅 Filter by Year:</span>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    onClick={() => setSelectedYear('all')}
-                    style={{
-                      backgroundColor: selectedYear === 'all' ? '#3b82f6' : 'white',
-                      color: selectedYear === 'all' ? 'white' : '#374151',
-                      border: '1px solid #d1d5db', padding: '6px 12px',
-                      borderRadius: '5px', cursor: 'pointer', fontSize: '14px'
-                    }}
-                  >
-                    All Years
-                  </button>
-                  {(() => {
-                    const availableYears = new Set();
-                    
-                    [...getAllReservations(), ...clients].forEach(item => {
-                      const startYear = new Date(item.start_date || item.start).getFullYear();
-                      availableYears.add(startYear);
-                    });
-                    
-                    charges.forEach(charge => {
-                      const chargeYear = new Date(charge.date).getFullYear();
-                      availableYears.add(chargeYear);
-                    });
-                    
-                    return Array.from(availableYears).sort((a, b) => b - a).map(year => (
-                      <button
-                        key={year}
-                        onClick={() => setSelectedYear(year)}
-                        style={{
-                          backgroundColor: selectedYear === year ? '#3b82f6' : 'white',
-                          color: selectedYear === year ? 'white' : '#374151',
-                          border: '1px solid #d1d5db', padding: '6px 12px',
-                          borderRadius: '5px', cursor: 'pointer', fontSize: '14px'
-                        }}
-                      >
-                        {year}
-                      </button>
-                    ));
-                  })()}
-                </div>
-                {selectedYear !== 'all' && (
-                  <span style={{ color: '#6b7280', fontSize: '14px', fontStyle: 'italic' }}>
-                    Showing data for {selectedYear} only
-                  </span>
-                )}
+    {/* NEW: Car and Year Selection Filter */}
+    <div style={{ marginBottom: '20px', padding: '20px', backgroundColor: '#f3f4f6', borderRadius: '8px', border: '2px solid #3b82f6' }}>
+      <h3 style={{ margin: '0 0 15px 0', color: '#1e3a8a' }}>🎯 Select Car & Year for Detailed Analysis</h3>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '15px', flexWrap: 'wrap' }}>
+        <div style={{ flex: '1', minWidth: '250px' }}>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+            🚗 Select Car:
+          </label>
+          <select
+            value={selectedAnalyticsCar}
+            onChange={(e) => setSelectedAnalyticsCar(e.target.value)}
+            style={{
+              width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px', fontWeight: 'bold'
+            }}
+          >
+            <option value="all">All Cars (Fleet Overview)</option>
+            {cars.map(car => (
+              <option key={car.id} value={car.id}>{car.name}</option>
+            ))}
+          </select>
+        </div>
+
+        <div style={{ flex: '1', minWidth: '250px' }}>
+          <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+            📅 Select Year:
+          </label>
+          <select
+            value={selectedAnalyticsYear}
+            onChange={(e) => setSelectedAnalyticsYear(e.target.value)}
+            style={{
+              width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+              fontSize: '14px', fontWeight: 'bold'
+            }}
+          >
+            <option value="all">All Years</option>
+            {(() => {
+              const years = new Set();
+              [...getAllReservations(), ...clients].forEach(item => {
+                const year = new Date(item.start_date || item.start).getFullYear();
+                years.add(year);
+              });
+              charges.forEach(charge => {
+                years.add(new Date(charge.date).getFullYear());
+              });
+              return Array.from(years).sort((a, b) => b - a).map(year => (
+                <option key={year} value={year}>{year}</option>
+              ));
+            })()}
+          </select>
+        </div>
+      </div>
+      
+      {selectedAnalyticsCar !== 'all' && (
+        <div style={{ marginTop: '10px', padding: '10px', backgroundColor: '#dbeafe', borderRadius: '5px' }}>
+          <span style={{ color: '#1e40af', fontWeight: 'bold' }}>
+            📊 Showing detailed analysis for: {cars.find(c => c.id == selectedAnalyticsCar)?.name}
+            {selectedAnalyticsYear !== 'all' ? ` (Year ${selectedAnalyticsYear})` : ' (All Years)'}
+          </span>
+        </div>
+      )}
+    </div>
+
+    {(() => {
+      // Calculate comprehensive statistics
+      const currentDate = new Date();
+      
+      // Filter function based on selected year
+      const filterByYear = (date) => {
+        if (selectedAnalyticsYear === 'all') return true;
+        return new Date(date).getFullYear() === parseInt(selectedAnalyticsYear);
+      };
+
+      // Calculate stats for each car
+      const carStats = {};
+      
+      cars.forEach(car => {
+        carStats[car.id] = {
+          carName: car.name,
+          totalRevenue: 0,
+          totalExpenses: 0,
+          netEarnings: 0,
+          rentalDays: 0,
+          bookingCount: 0,
+          yearlyBreakdown: {}
+        };
+      });
+
+      // Process clients (completed rentals only)
+      clients.forEach(client => {
+        const car = cars.find(c => c.name === client.car_name);
+        if (!car) return;
+        
+        const endDate = new Date(client.end_date);
+        const startDate = new Date(client.start_date);
+        
+        // Only count completed rentals
+        if (currentDate <= endDate) return;
+        if (!filterByYear(client.start_date)) return;
+        
+        const days = Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24));
+        const revenue = client.total_amount || (days * car.price);
+        const year = startDate.getFullYear();
+        
+        carStats[car.id].totalRevenue += revenue;
+        carStats[car.id].rentalDays += days;
+        carStats[car.id].bookingCount += 1;
+        
+        if (!carStats[car.id].yearlyBreakdown[year]) {
+          carStats[car.id].yearlyBreakdown[year] = {
+            revenue: 0,
+            expenses: 0,
+            earnings: 0,
+            days: 0
+          };
+        }
+        carStats[car.id].yearlyBreakdown[year].revenue += revenue;
+        carStats[car.id].yearlyBreakdown[year].days += days;
+      });
+
+      // Process expenses
+      charges.forEach(charge => {
+        if (!filterByYear(charge.date)) return;
+        
+        const year = new Date(charge.date).getFullYear();
+        
+        if (charge.car_id) {
+          if (carStats[charge.car_id]) {
+            carStats[charge.car_id].totalExpenses += charge.amount || 0;
+            
+            if (!carStats[charge.car_id].yearlyBreakdown[year]) {
+              carStats[charge.car_id].yearlyBreakdown[year] = {
+                revenue: 0,
+                expenses: 0,
+                earnings: 0,
+                days: 0
+              };
+            }
+            carStats[charge.car_id].yearlyBreakdown[year].expenses += charge.amount || 0;
+          }
+        }
+      });
+
+      // Calculate net earnings
+      Object.keys(carStats).forEach(carId => {
+        carStats[carId].netEarnings = carStats[carId].totalRevenue - carStats[carId].totalExpenses;
+        
+        Object.keys(carStats[carId].yearlyBreakdown).forEach(year => {
+          const yearData = carStats[carId].yearlyBreakdown[year];
+          yearData.earnings = yearData.revenue - yearData.expenses;
+        });
+      });
+
+      // Filter to selected car or all cars
+      const displayStats = selectedAnalyticsCar === 'all' 
+        ? Object.values(carStats)
+        : [carStats[selectedAnalyticsCar]].filter(Boolean);
+
+      // Sort by net earnings (highest first)
+      const sortedStats = displayStats.sort((a, b) => b.netEarnings - a.netEarnings);
+
+      // Calculate totals
+      const totalRevenue = sortedStats.reduce((sum, car) => sum + car.totalRevenue, 0);
+      const totalExpenses = sortedStats.reduce((sum, car) => sum + car.totalExpenses, 0);
+      const totalEarnings = totalRevenue - totalExpenses;
+
+      return (
+        <div style={{ display: 'grid', gap: '30px' }}>
+          
+          {/* Key Metrics Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px' }}>
+            <div style={{ backgroundColor: '#dcfce7', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '2px solid #10b981' }}>
+              <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#059669' }}>
+                {totalRevenue.toLocaleString()} DHS
+              </div>
+              <div style={{ color: '#065f46', fontSize: '14px' }}>Total Revenue</div>
+            </div>
+            
+            <div style={{ backgroundColor: '#fee2e2', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '2px solid #ef4444' }}>
+              <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#dc2626' }}>
+                {totalExpenses.toLocaleString()} DHS
+              </div>
+              <div style={{ color: '#991b1b', fontSize: '14px' }}>Total Expenses</div>
+            </div>
+            
+            <div style={{ 
+              backgroundColor: totalEarnings >= 0 ? '#dbeafe' : '#fee2e2', 
+              padding: '20px', borderRadius: '10px', textAlign: 'center', 
+              border: totalEarnings >= 0 ? '2px solid #3b82f6' : '2px solid #ef4444' 
+            }}>
+              <div style={{ 
+                fontSize: '28px', fontWeight: 'bold', 
+                color: totalEarnings >= 0 ? '#2563eb' : '#dc2626' 
+              }}>
+                {totalEarnings.toLocaleString()} DHS
+              </div>
+              <div style={{ 
+                color: totalEarnings >= 0 ? '#1d4ed8' : '#991b1b', 
+                fontSize: '14px' 
+              }}>
+                Net Earnings {totalEarnings >= 0 ? '✅' : '⚠️'}
               </div>
             </div>
+            
+            {selectedAnalyticsCar === 'all' && (
+              <div style={{ backgroundColor: '#f3e8ff', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '2px solid #8b5cf6' }}>
+                <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#7c3aed' }}>
+                  {sortedStats.filter(c => c.netEarnings > 0).length}/{sortedStats.length}
+                </div>
+                <div style={{ color: '#5b21b6', fontSize: '14px' }}>Profitable Cars</div>
+              </div>
+            )}
+          </div>
 
-            {(() => {
-              // Calculate comprehensive statistics based on rental DAYS
-              const allReservations = getAllReservations();
-              const currentDate = new Date();
-              
-              // Initialize data structures
-              const carRentalDays = {};
-              const carRevenue = {};
-              const carExpenses = {};
-              const monthlyData = {};
-              const yearlyData = {};
-              const carMonthlyData = {};
-              
-              cars.forEach(car => {
-                carRentalDays[car.name] = 0;
-                carRevenue[car.name] = 0;
-                carExpenses[car.name] = 0;
-                carMonthlyData[car.name] = {};
-              });
-
-              // Initialize monthly data structure (12 months)
-              const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-              for (let i = 0; i < 12; i++) {
-                monthlyData[monthNames[i]] = { rentalDays: 0, revenue: 0, expenses: 0 };
-              }
-
-              // Helper function to calculate rental days
-const calculateRentalDays = (startDate, endDate) => {
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  return Math.ceil((end - start) / (1000 * 60 * 60 * 24));
-};
-
-              // Helper function to distribute rental days across months
-              const distributeRentalDaysAcrossMonths = (startDate, endDate, carName, revenue) => {
-                const start = new Date(startDate);
-                const end = new Date(endDate);
-                const totalDays = calculateRentalDays(startDate, endDate);
-                const dailyRevenue = totalDays > 0 ? revenue / totalDays : 0;
-
-                let currentDate = new Date(start);
-                while (currentDate <= end) {
-                  const year = currentDate.getFullYear();
-                  const month = currentDate.getMonth();
-                  const monthName = monthNames[month];
-                  
-                  // Calculate days in this month for this rental
-                  const monthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-                  const monthEnd = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
-                  
-                  const periodStart = currentDate > start ? currentDate : start;
-                  const periodEnd = end < monthEnd ? end : monthEnd;
-                  
-                  if (periodStart <= periodEnd) {
-                    const daysInMonth = Math.ceil((periodEnd - periodStart) / (1000 * 60 * 60 * 24)) ;
-                    const monthRevenue = daysInMonth * dailyRevenue;
+          {/* Individual Car Earnings Table */}
+          <div>
+            <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>
+              {selectedAnalyticsCar === 'all' ? '🏆 Car Earnings Ranking' : '💰 Detailed Earnings Breakdown'}
+            </h3>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+                <thead>
+                  <tr style={{ backgroundColor: '#f3f4f6' }}>
+                    {selectedAnalyticsCar === 'all' && (
+                      <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Rank</th>
+                    )}
+                    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Car Name</th>
+                    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Revenue</th>
+                    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Expenses</th>
+                    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Net Earnings</th>
+                    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Rental Days</th>
+                    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Bookings</th>
+                    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Earnings/Day</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sortedStats.map((car, index) => {
+                    const earningsPerDay = car.rentalDays > 0 ? (car.netEarnings / car.rentalDays) : 0;
+                    const profitMargin = car.totalRevenue > 0 ? ((car.netEarnings / car.totalRevenue) * 100) : 0;
                     
-                    // Monthly aggregation
-                    monthlyData[monthName].rentalDays += daysInMonth;
-                    monthlyData[monthName].revenue += monthRevenue;
-
-                    // Yearly aggregation
-                    if (!yearlyData[year]) {
-                      yearlyData[year] = { rentalDays: 0, revenue: 0, expenses: 0 };
-                    }
-                    yearlyData[year].rentalDays += daysInMonth;
-                    yearlyData[year].revenue += monthRevenue;
-
-                    // Car-specific monthly data
-                    if (!carMonthlyData[carName][monthName]) {
-                      carMonthlyData[carName][monthName] = { rentalDays: 0, revenue: 0 };
-                    }
-                    carMonthlyData[carName][monthName].rentalDays += daysInMonth;
-                    carMonthlyData[carName][monthName].revenue += monthRevenue;
-                  }
-                  
-                  // Move to next month
-                  currentDate = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1);
-                }
-              };
-
-            // Filter data by selected year
-              const filterByYear = (item, dateField) => {
-                if (selectedYear === 'all') return true;
-                const itemYear = new Date(item[dateField]).getFullYear();
-                return itemYear === selectedYear;
-              };
-
-             // Process only confirmed clients with year filter
-const allBookings = [
-  ...clients.filter(client => filterByYear(client, 'start_date')).map(client => ({
-    carName: client.car_name,
-    startDate: client.start_date,
-    endDate: client.end_date,
-    revenue: client.total_amount || 0,
-    source: 'client'
-  }))
-];
-
-              // Process bookings for rental days calculation
-              allBookings.forEach(booking => {
-                const rentalDays = calculateRentalDays(booking.startDate, booking.endDate);
-
-                // Car rental days and revenue
-                if (carRentalDays[booking.carName] !== undefined) {
-                  carRentalDays[booking.carName] += rentalDays;
-                  carRevenue[booking.carName] += booking.revenue;
-                }
-
-                // Distribute across months and years
-                distributeRentalDaysAcrossMonths(booking.startDate, booking.endDate, booking.carName, booking.revenue);
-              });
-
-             // Process expenses with year filter
-              const filteredCharges = selectedYear === 'all' ? charges : 
-                charges.filter(charge => filterByYear(charge, 'date'));
-              
-              filteredCharges.forEach(charge => {
-                const chargeDate = new Date(charge.date);
-                const year = chargeDate.getFullYear();
-                const month = chargeDate.getMonth();
-                const monthName = monthNames[month];
-
-                // Car-specific expenses
-                if (charge.car_name && carExpenses[charge.car_name] !== undefined) {
-                  carExpenses[charge.car_name] += charge.amount || 0;
-                }
-
-                // Monthly expenses
-                monthlyData[monthName].expenses += charge.amount || 0;
-
-                // Yearly expenses
-                if (!yearlyData[year]) {
-                  yearlyData[year] = { rentalDays: 0, revenue: 0, expenses: 0 };
-                }
-                yearlyData[year].expenses += charge.amount || 0;
-              });
-
-              // Prepare chart data based on rental days
-              const popularityData = cars.map(car => ({
-                name: car.name.length > 15 ? car.name.substring(0, 15) + '...' : car.name,
-                fullName: car.name,
-                rentalDays: carRentalDays[car.name],
-                price: car.price,
-                utilization: Math.round((carRentalDays[car.name] / 365) * 100) // Annual utilization percentage
-              })).sort((a, b) => b.rentalDays - a.rentalDays);
-
-              const profitabilityData = cars.map(car => ({
-                name: car.name.length > 15 ? car.name.substring(0, 15) + '...' : car.name,
-                fullName: car.name,
-                revenue: carRevenue[car.name],
-                expenses: carExpenses[car.name],
-                profit: carRevenue[car.name] - carExpenses[car.name],
-                rentalDays: carRentalDays[car.name],
-                revenuePerDay: carRentalDays[car.name] > 0 ? Math.round(carRevenue[car.name] / carRentalDays[car.name]) : 0
-              })).sort((a, b) => b.profit - a.profit);
-
-              const expenseData = cars.map(car => ({
-                name: car.name.length > 15 ? car.name.substring(0, 15) + '...' : car.name,
-                fullName: car.name,
-                expenses: carExpenses[car.name],
-                revenue: carRevenue[car.name],
-                rentalDays: carRentalDays[car.name]
-              })).filter(car => car.expenses > 0);
-
-              // Monthly analysis data
-              const monthlyChartData = monthNames.map(month => ({
-                month,
-                rentalDays: monthlyData[month].rentalDays,
-                revenue: monthlyData[month].revenue,
-                expenses: monthlyData[month].expenses,
-                profit: monthlyData[month].revenue - monthlyData[month].expenses
-              }));
-
-              // Yearly analysis data
-              const yearlyChartData = Object.keys(yearlyData).sort().map(year => ({
-                year: parseInt(year),
-                rentalDays: yearlyData[year].rentalDays,
-                revenue: yearlyData[year].revenue,
-                expenses: yearlyData[year].expenses,
-                profit: yearlyData[year].revenue - yearlyData[year].expenses
-              }));
-
-              // Find peak and low months based on rental days
-              const peakMonth = monthlyChartData.reduce((max, month) => 
-                month.rentalDays > max.rentalDays ? month : max, monthlyChartData[0]);
-              const lowMonth = monthlyChartData.filter(m => m.rentalDays > 0).reduce((min, month) => 
-                month.rentalDays < min.rentalDays ? month : min, monthlyChartData.find(m => m.rentalDays > 0) || monthlyChartData[0]);
-
-              // Car performance by month analysis based on rental days
-              const carMonthlyPerformance = cars.map(car => {
-                const months = monthNames.map(month => ({
-                  month,
-                  rentalDays: carMonthlyData[car.name][month]?.rentalDays || 0,
-                  revenue: carMonthlyData[car.name][month]?.revenue || 0
-                }));
-                const totalRentalDays = months.reduce((sum, m) => sum + m.rentalDays, 0);
-                const bestMonth = months.reduce((max, month) => month.rentalDays > max.rentalDays ? month : max, months[0]);
-                
-                return {
-                  carName: car.name,
-                  totalRentalDays,
-                  bestMonth: bestMonth.rentalDays > 0 ? bestMonth.month : 'None',
-                  bestMonthDays: bestMonth.rentalDays,
-                  months,
-                  avgDaysPerMonth: Math.round(totalRentalDays / 12)
-                };
-              }).sort((a, b) => b.totalRentalDays - a.totalRentalDays);
-
-              // Performance metrics
-              const totalRevenue = Object.values(carRevenue).reduce((sum, rev) => sum + rev, 0);
-              const totalExpenses = filteredCharges.reduce((sum, charge) => sum + (charge.amount || 0), 0);
-              const totalRentalDays = Object.values(carRentalDays).reduce((sum, days) => sum + days, 0);
-              const averageRevenuePerDay = totalRentalDays > 0 ? Math.round(totalRevenue / totalRentalDays) : 0;
-              const totalBookings = clients.filter(client => selectedYear === 'all' ? true : filterByYear(client, 'start_date')).length;
-
-              // Active vs completed reservations
-              const activeReservations = [...allReservations, ...clients].filter(reservation => {
-                const endDate = new Date(reservation.end_date || reservation.end);
-                return currentDate <= endDate;
-              });
-
-              return (
-                <div style={{ display: 'grid', gap: '30px' }}>
-                  
-                  {/* Key Metrics Cards */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px' }}>
-                    <div style={{ backgroundColor: '#dcfce7', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '1px solid #10b981' }}>
-                      <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#059669' }}>{totalRevenue} DHS</div>
-                      <div style={{ color: '#065f46', fontSize: '14px' }}>Total Revenue</div>
-                    </div>
-                    <div style={{ backgroundColor: '#fee2e2', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '1px solid #ef4444' }}>
-                      <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#dc2626' }}>{totalExpenses} DHS</div>
-                      <div style={{ color: '#991b1b', fontSize: '14px' }}>Total Expenses</div>
-                    </div>
-                    <div style={{ backgroundColor: '#dbeafe', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '1px solid #3b82f6' }}>
-                      <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#2563eb' }}>{totalRevenue - totalExpenses} DHS</div>
-                      <div style={{ color: '#1d4ed8', fontSize: '14px' }}>Net Profit</div>
-                    </div>
-                    <div style={{ backgroundColor: '#fef3c7', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '1px solid #f59e0b' }}>
-                      <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#d97706' }}>{totalRentalDays}</div>
-                      <div style={{ color: '#92400e', fontSize: '14px' }}>Total Rental Days</div>
-                    </div>
-                    <div style={{ backgroundColor: '#f3e8ff', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '1px solid #8b5cf6' }}>
-                      <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#7c3aed' }}>{averageRevenuePerDay} DHS</div>
-                      <div style={{ color: '#5b21b6', fontSize: '14px' }}>Revenue per Day</div>
-                    </div>
-                    <div style={{ backgroundColor: '#ecfdf5', padding: '20px', borderRadius: '10px', textAlign: 'center', border: '1px solid #10b981' }}>
-                      <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#059669' }}>{totalBookings}</div>
-                      <div style={{ color: '#065f46', fontSize: '14px' }}>Total Bookings</div>
-                    </div>
-                  </div>
-
-                  {/* Monthly Performance Analysis */}
-                  <div>
-                    <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>📅 Monthly Rental Days Analysis (All Years)</h3>
-                    <ResponsiveContainer width="100%" height={350}>
-                      <BarChart data={monthlyChartData}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis dataKey="month" />
-                        <YAxis />
-                        <Tooltip formatter={(value, name) => [`${value} ${name === 'rentalDays' ? 'days' : 'DHS'}`, 
-                          name === 'rentalDays' ? 'Rental Days' : name === 'revenue' ? 'Revenue' : 
-                          name === 'expenses' ? 'Expenses' : 'Profit']} />
-                        <Legend />
-                        <Bar dataKey="rentalDays" fill="#8b5cf6" name="Rental Days" />
-                        <Bar dataKey="revenue" fill="#10b981" name="Revenue" />
-                        <Bar dataKey="expenses" fill="#ef4444" name="Expenses" />
-                        <Bar dataKey="profit" fill="#3b82f6" name="Profit" />
-                      </BarChart>
-                    </ResponsiveContainer>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', padding: '10px', backgroundColor: '#f3f4f6', borderRadius: '8px' }}>
-                      <span style={{ color: '#059669', fontWeight: 'bold' }}>
-                        📈 Peak Month: {peakMonth?.month} ({peakMonth?.rentalDays} days)
-                      </span>
-                      <span style={{ color: '#dc2626', fontWeight: 'bold' }}>
-                        📉 Low Month: {lowMonth?.month} ({lowMonth?.rentalDays} days)
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Yearly Performance Analysis */}
-                  {yearlyChartData.length > 1 && (
-                    <div>
-                      <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>🗓️ Yearly Rental Days Trends</h3>
-                      <ResponsiveContainer width="100%" height={350}>
-                        <LineChart data={yearlyChartData}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="year" />
-                          <YAxis />
-                          <Tooltip formatter={(value, name) => [`${value} ${name === 'rentalDays' ? 'days' : 'DHS'}`, 
-                            name === 'rentalDays' ? 'Rental Days' : name === 'revenue' ? 'Revenue' : 
-                            name === 'expenses' ? 'Expenses' : 'Profit']} />
-                          <Legend />
-                          <Line type="monotone" dataKey="rentalDays" stroke="#8b5cf6" strokeWidth={3} name="Rental Days" />
-                          <Line type="monotone" dataKey="revenue" stroke="#10b981" strokeWidth={3} name="Revenue" />
-                          <Line type="monotone" dataKey="expenses" stroke="#ef4444" strokeWidth={3} name="Expenses" />
-                          <Line type="monotone" dataKey="profit" stroke="#3b82f6" strokeWidth={3} name="Profit" />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  )}
-
-                  {/* Car Monthly Performance Table */}
-                  {carMonthlyPerformance.length > 0 && (
-                    <div>
-                      <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>🚗 Car Rental Days by Month</h3>
-                      <div style={{ overflowX: 'auto', backgroundColor: '#f9fafb', padding: '15px', borderRadius: '10px' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-                          <thead>
-                            <tr style={{ backgroundColor: '#f3f4f6' }}>
-                              <th style={{ padding: '8px', textAlign: 'left', border: '1px solid #d1d5db', minWidth: '120px' }}>Car</th>
-                              <th style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db' }}>Total Days</th>
-                              <th style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db' }}>Best Month</th>
-                              <th style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db' }}>Avg/Month</th>
-                              {monthNames.map(month => (
-                                <th key={month} style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db', minWidth: '45px' }}>
-                                  {month}
-                                </th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {carMonthlyPerformance.map((car, index) => (
-                              <tr key={car.carName} style={{ backgroundColor: index % 2 === 0 ? '#ffffff' : '#f9fafb' }}>
-                                <td style={{ padding: '8px', border: '1px solid #d1d5db', fontWeight: 'bold', fontSize: '11px' }}>
-                                  {car.carName.length > 20 ? car.carName.substring(0, 20) + '...' : car.carName}
-                                </td>
-                                <td style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db', fontWeight: 'bold', color: '#059669' }}>
-                                  {car.totalRentalDays}
-                                </td>
-                                <td style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db', fontWeight: 'bold', color: '#3b82f6' }}>
-                                  {car.bestMonth} ({car.bestMonthDays})
-                                </td>
-                                <td style={{ padding: '8px', textAlign: 'center', border: '1px solid #d1d5db', color: '#6b7280' }}>
-                                  {car.avgDaysPerMonth}
-                                </td>
-                                {car.months.map(month => (
-                                  <td key={month.month} style={{ 
-                                    padding: '8px', textAlign: 'center', border: '1px solid #d1d5db',
-                                    backgroundColor: month.rentalDays > 0 ? (month.rentalDays === car.bestMonthDays && car.bestMonthDays > 0 ? '#dcfce7' : '#f0f9ff') : '#ffffff',
-                                    color: month.rentalDays > 0 ? '#059669' : '#6b7280',
-                                    fontWeight: month.rentalDays === car.bestMonthDays && car.bestMonthDays > 0 ? 'bold' : 'normal'
-                                  }}>
-                                    {month.rentalDays || '-'}
-                                  </td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Car Utilization Chart */}
-                  {popularityData.some(car => car.rentalDays > 0) && (
-                    <div>
-                      <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>🏆 Most Utilized Cars (By Rental Days)</h3>
-                      <ResponsiveContainer width="100%" height={300}>
-                        <BarChart data={popularityData}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} fontSize={12} />
-                          <YAxis />
-                          <Tooltip 
-                            formatter={(value, name) => [value, name === 'rentalDays' ? 'Rental Days' : name === 'utilization' ? 'Utilization %' : 'Price/Day']}
-                            labelFormatter={(label) => {
-                              const car = popularityData.find(c => c.name === label);
-                              return car ? car.fullName : label;
-                            }}
-                          />
-                          <Legend />
-                          <Bar dataKey="rentalDays" fill="#10b981" name="Rental Days" />
-                          <Bar dataKey="utilization" fill="#8b5cf6" name="Utilization %" />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  )}
-
-                  {/* Profitability Analysis */}
-                  <div>
-                    <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>💰 Car Profitability Analysis</h3>
-                    <ResponsiveContainer width="100%" height={350}>
-                      <BarChart data={profitabilityData}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} fontSize={12} />
-                        <YAxis />
-                        <Tooltip 
-                          formatter={(value, name) => [
-                            `${value} ${name === 'rentalDays' ? 'days' : name === 'revenuePerDay' ? 'DHS/day' : 'DHS'}`, 
-                            name === 'revenue' ? 'Revenue' : name === 'expenses' ? 'Expenses' : 
-                            name === 'profit' ? 'Profit' : name === 'rentalDays' ? 'Rental Days' : 'Revenue/Day'
-                          ]}
-                          labelFormatter={(label) => {
-                            const car = profitabilityData.find(c => c.name === label);
-                            return car ? car.fullName : label;
-                          }}
-                        />
-                        <Legend />
-                        <Bar dataKey="revenue" fill="#10b981" name="Revenue" />
-                        <Bar dataKey="expenses" fill="#ef4444" name="Expenses" />
-                        <Bar dataKey="profit" fill="#3b82f6" name="Net Profit" />
-                        <Bar dataKey="revenuePerDay" fill="#f59e0b" name="Revenue/Day" />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  {/* Expenses Breakdown */}
-                  {expenseData.length > 0 && (
-                    <div>
-                      <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>📉 Car Expenses vs Revenue</h3>
-                      <ResponsiveContainer width="100%" height={300}>
-                        <LineChart data={expenseData}>
-                          <CartesianGrid strokeDasharray="3 3" />
-                          <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} fontSize={12} />
-                          <YAxis />
-                          <Tooltip 
-                            formatter={(value, name) => [`${value} ${name === 'rentalDays' ? 'days' : 'DHS'}`, 
-                              name === 'expenses' ? 'Expenses' : name === 'revenue' ? 'Revenue' : 'Rental Days']}
-                            labelFormatter={(label) => {
-                              const car = expenseData.find(c => c.name === label);
-                              return car ? car.fullName : label;
-                            }}
-                          />
-                          <Legend />
-                          <Line type="monotone" dataKey="expenses" stroke="#ef4444" strokeWidth={3} name="Expenses" />
-                          <Line type="monotone" dataKey="revenue" stroke="#10b981" strokeWidth={3} name="Revenue" />
-                          <Line type="monotone" dataKey="rentalDays" stroke="#8b5cf6" strokeWidth={2} name="Rental Days" />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  )}
-
-                  {/* Business Insights */}
-                  <div style={{ backgroundColor: '#f0f9ff', padding: '20px', borderRadius: '10px', border: '1px solid #0ea5e9' }}>
-                    <h3 style={{ color: '#0369a1', marginBottom: '15px' }}>🎯 Business Insights & Recommendations (Rental Days Focus)</h3>
-                    <div style={{ display: 'grid', gap: '15px' }}>
-                      
-                      {/* Most utilized car */}
-                      {popularityData.length > 0 && popularityData[0].rentalDays > 0 && (
-                        <div style={{ padding: '15px', backgroundColor: '#dcfce7', borderRadius: '8px' }}>
-                          <strong style={{ color: '#059669' }}>🏆 Most Utilized: </strong>
-                          <span style={{ color: '#065f46' }}>
-                            {popularityData[0].fullName} with {popularityData[0].rentalDays} rental days ({popularityData[0].utilization}% annual utilization).
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Most profitable per day */}
-                      {profitabilityData.length > 0 && profitabilityData[0].revenuePerDay > 0 && (
-                        <div style={{ padding: '15px', backgroundColor: '#fef3c7', borderRadius: '8px' }}>
-                          <strong style={{ color: '#d97706' }}>⭐ Best Daily Rate: </strong>
-                          <span style={{ color: '#92400e' }}>
-                            {profitabilityData.find(car => car.revenuePerDay > 0)?.fullName} generates {profitabilityData.find(car => car.revenuePerDay > 0)?.revenuePerDay} DHS per rental day.
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Seasonal insights */}
-                      {peakMonth && lowMonth && peakMonth.rentalDays > 0 && (
-                        <div style={{ padding: '15px', backgroundColor: '#e0e7ff', borderRadius: '8px' }}>
-                          <strong style={{ color: '#3730a3' }}>🗓️ Seasonal Usage: </strong>
-                          <span style={{ color: '#312e81' }}>
-                            {peakMonth.month} is peak with {peakMonth.rentalDays} rental days, 
-                            while {lowMonth.month} is lowest with {lowMonth.rentalDays} days. 
-                            Consider dynamic pricing during peak months.
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Car utilization insights */}
-                      {carMonthlyPerformance.length > 0 && (
-                        <div style={{ padding: '15px', backgroundColor: '#f0fdf4', borderRadius: '8px' }}>
-                          <strong style={{ color: '#15803d' }}>📊 Utilization Leaders: </strong>
-                          <span style={{ color: '#166534' }}>
-                            {carMonthlyPerformance.slice(0, 3).map(car => 
-                              `${car.carName.split(' ')[0]} (${car.totalRentalDays} days)`
-                            ).join(', ')}. Focus marketing on underutilized vehicles.
-                          </span>
-                        </div>
-                      )}
-
-                      {/* Fleet efficiency */}
-{(() => {
-                        const avgUtilization = popularityData.reduce((sum, car) => sum + car.utilization, 0) / popularityData.length;
-                        const underutilized = popularityData.filter(car => car.utilization < 20).length;
-                        return (
-                          <div style={{ padding: '15px', backgroundColor: '#fef7ff', borderRadius: '8px' }}>
-                            <strong style={{ color: '#a21caf' }}>📈 Fleet Efficiency: </strong>
-                            <span style={{ color: '#831843' }}>
-                              Average utilization is {Math.round(avgUtilization)}%. 
-                              {underutilized > 0 && ` ${underutilized} cars are underutilized (<20%). Consider pricing adjustments or marketing focus.`}
-                            </span>
+                    return (
+                      <tr key={index} style={{ 
+                        backgroundColor: index % 2 === 0 ? '#ffffff' : '#f9fafb',
+                        borderLeft: car.netEarnings >= 0 ? '4px solid #10b981' : '4px solid #ef4444'
+                      }}>
+                        {selectedAnalyticsCar === 'all' && (
+                          <td style={{ padding: '12px', border: '1px solid #d1d5db', fontWeight: 'bold', fontSize: '18px', textAlign: 'center' }}>
+                            {index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`}
+                          </td>
+                        )}
+                        <td style={{ padding: '12px', border: '1px solid #d1d5db', fontWeight: 'bold' }}>
+                          {car.carName}
+                          <div style={{ fontSize: '11px', color: '#6b7280', marginTop: '3px' }}>
+                            Margin: {profitMargin.toFixed(1)}%
                           </div>
-                        );
-                      })()}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', color: '#059669', fontWeight: 'bold' }}>
+                          {car.totalRevenue.toLocaleString()} DHS
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', color: '#dc2626', fontWeight: 'bold' }}>
+                          {car.totalExpenses.toLocaleString()} DHS
+                        </td>
+                        <td style={{ 
+                          padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', 
+                          fontWeight: 'bold', fontSize: '16px',
+                          color: car.netEarnings >= 0 ? '#059669' : '#dc2626'
+                        }}>
+                          {car.netEarnings.toLocaleString()} DHS
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+                          {car.rentalDays}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+                          {car.bookingCount}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', color: '#3b82f6', fontWeight: 'bold' }}>
+                          {earningsPerDay.toFixed(0)} DHS
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
 
-                      {/* Revenue optimization */}
-                      {(() => {
-                        const highUtilizationLowPrice = popularityData.find(car => car.utilization > 50 && car.price < 350);
-                        if (highUtilizationLowPrice) {
-                          return (
-                            <div style={{ padding: '15px', backgroundColor: '#dbeafe', borderRadius: '8px' }}>
-                              <strong style={{ color: '#2563eb' }}>💡 Revenue Opportunity: </strong>
-                              <span style={{ color: '#1d4ed8' }}>
-                                {highUtilizationLowPrice.fullName} has {highUtilizationLowPrice.utilization}% utilization at {highUtilizationLowPrice.price} DHS/day. 
-                                Consider testing higher prices during peak demand.
-                              </span>
-                            </div>
-                          );
-                        }
-                        return null;
-                      })()}
+          {/* Yearly Breakdown for Selected Car */}
+          {selectedAnalyticsCar !== 'all' && sortedStats[0]?.yearlyBreakdown && Object.keys(sortedStats[0].yearlyBreakdown).length > 0 && (
+            <div>
+              <h3 style={{ color: '#1e3a8a', marginBottom: '15px' }}>
+                📅 Year-by-Year Breakdown for {sortedStats[0].carName}
+              </h3>
+              <ResponsiveContainer width="100%" height={350}>
+                <BarChart data={Object.keys(sortedStats[0].yearlyBreakdown).sort().map(year => ({
+                  year,
+                  revenue: sortedStats[0].yearlyBreakdown[year].revenue,
+                  expenses: sortedStats[0].yearlyBreakdown[year].expenses,
+                  earnings: sortedStats[0].yearlyBreakdown[year].earnings,
+                  days: sortedStats[0].yearlyBreakdown[year].days
+                }))}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="year" />
+                  <YAxis />
+                  <Tooltip formatter={(value, name) => [
+                    `${value.toLocaleString()} ${name === 'days' ? 'days' : 'DHS'}`,
+                    name === 'revenue' ? 'Revenue' : name === 'expenses' ? 'Expenses' : name === 'earnings' ? 'Net Earnings' : 'Rental Days'
+                  ]} />
+                  <Legend />
+                  <Bar dataKey="revenue" fill="#10b981" name="Revenue" />
+                  <Bar dataKey="expenses" fill="#ef4444" name="Expenses" />
+                  <Bar dataKey="earnings" fill="#3b82f6" name="Net Earnings" />
+                </BarChart>
+              </ResponsiveContainer>
+              
+              {/* Yearly Details Table */}
+              <div style={{ marginTop: '20px', overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                  <thead>
+                    <tr style={{ backgroundColor: '#f3f4f6' }}>
+                      <th style={{ padding: '10px', textAlign: 'left', border: '1px solid #d1d5db' }}>Year</th>
+                      <th style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db' }}>Revenue</th>
+                      <th style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db' }}>Expenses</th>
+                      <th style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db' }}>Net Earnings</th>
+                      <th style={{ padding: '10px', textAlign: 'center', border: '1px solid #d1d5db' }}>Days Rented</th>
+                      <th style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db' }}>Avg/Day</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.keys(sortedStats[0].yearlyBreakdown).sort((a, b) => b - a).map((year, idx) => {
+                      const yearData = sortedStats[0].yearlyBreakdown[year];
+                      const avgPerDay = yearData.days > 0 ? (yearData.earnings / yearData.days) : 0;
+                      
+                      return (
+                        <tr key={year} style={{ backgroundColor: idx % 2 === 0 ? '#ffffff' : '#f9fafb' }}>
+                          <td style={{ padding: '10px', border: '1px solid #d1d5db', fontWeight: 'bold' }}>{year}</td>
+                          <td style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db', color: '#059669' }}>
+                            {yearData.revenue.toLocaleString()} DHS
+                          </td>
+                          <td style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db', color: '#dc2626' }}>
+                            {yearData.expenses.toLocaleString()} DHS
+                          </td>
+                          <td style={{ 
+                            padding: '10px', textAlign: 'right', border: '1px solid #d1d5db', 
+                            fontWeight: 'bold', color: yearData.earnings >= 0 ? '#059669' : '#dc2626' 
+                          }}>
+                            {yearData.earnings.toLocaleString()} DHS
+                          </td>
+                          <td style={{ padding: '10px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+                            {yearData.days}
+                          </td>
+                          <td style={{ padding: '10px', textAlign: 'right', border: '1px solid #d1d5db', color: '#3b82f6' }}>
+                            {avgPerDay.toFixed(0)} DHS
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
-                      {/* Underperforming cars */}
-                      {(() => {
-                        const underPerformers = popularityData.filter(car => car.rentalDays === 0).slice(0, 3);
-                        if (underPerformers.length > 0) {
-                          return (
-                            <div style={{ padding: '15px', backgroundColor: '#fee2e2', borderRadius: '8px' }}>
-                              <strong style={{ color: '#dc2626' }}>⚠️ Zero Utilization: </strong>
-                              <span style={{ color: '#991b1b' }}>
-                                {underPerformers.map(car => car.fullName).join(', ')} have no rental days. 
-                                Review pricing, condition, or consider fleet optimization.
-                              </span>
-                            </div>
-                          );
-                        }
-                        return null;
-                      })()}
-
-                      {/* Daily revenue efficiency */}
-                      <div style={{ padding: '15px', backgroundColor: '#f3e8ff', borderRadius: '8px' }}>
-                        <strong style={{ color: '#7c3aed' }}>💰 Daily Revenue: </strong>
-                        <span style={{ color: '#5b21b6' }}>
-                          Average revenue per rental day across fleet: {averageRevenuePerDay} DHS. 
-                          Total productive days: {totalRentalDays} out of {cars.length * 365} possible days 
-                          ({Math.round((totalRentalDays / (cars.length * 365)) * 100)}% fleet utilization).
-                        </span>
-                      </div>
-                    </div>
+          {/* Top Performer Highlight */}
+          {selectedAnalyticsCar === 'all' && sortedStats.length > 0 && sortedStats[0].netEarnings > 0 && (
+            <div style={{ backgroundColor: '#fef3c7', padding: '20px', borderRadius: '10px', border: '2px solid #f59e0b' }}>
+              <h3 style={{ color: '#92400e', marginBottom: '15px' }}>🏆 Top Earning Car</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px' }}>
+                <div>
+                  <div style={{ fontSize: '14px', color: '#92400e', fontWeight: 'bold' }}>Car Name</div>
+                  <div style={{ fontSize: '20px', color: '#78350f', fontWeight: 'bold' }}>{sortedStats[0].carName}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '14px', color: '#92400e', fontWeight: 'bold' }}>Net Earnings</div>
+                  <div style={{ fontSize: '20px', color: '#059669', fontWeight: 'bold' }}>{sortedStats[0].netEarnings.toLocaleString()} DHS</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '14px', color: '#92400e', fontWeight: 'bold' }}>Earnings Per Day</div>
+                  <div style={{ fontSize: '20px', color: '#3b82f6', fontWeight: 'bold' }}>
+                    {(sortedStats[0].netEarnings / sortedStats[0].rentalDays).toFixed(0)} DHS
                   </div>
                 </div>
-              );
-            })()}
+                <div>
+                  <div style={{ fontSize: '14px', color: '#92400e', fontWeight: 'bold' }}>Total Days Rented</div>
+                  <div style={{ fontSize: '20px', color: '#7c3aed', fontWeight: 'bold' }}>{sortedStats[0].rentalDays} days</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Business Insights */}
+          <div style={{ backgroundColor: '#f0f9ff', padding: '20px', borderRadius: '10px', border: '1px solid #0ea5e9' }}>
+            <h3 style={{ color: '#0369a1', marginBottom: '15px' }}>💡 Key Insights</h3>
+            <div style={{ display: 'grid', gap: '12px' }}>
+              {selectedAnalyticsCar === 'all' ? (
+                <>
+                  {sortedStats.filter(c => c.netEarnings < 0).length > 0 && (
+                    <div style={{ padding: '12px', backgroundColor: '#fee2e2', borderRadius: '6px' }}>
+                      <strong style={{ color: '#dc2626' }}>⚠️ Loss Alert: </strong>
+                      <span style={{ color: '#991b1b' }}>
+                        {sortedStats.filter(c => c.netEarnings < 0).length} car(s) are operating at a loss. 
+                        Review expenses and pricing for: {sortedStats.filter(c => c.netEarnings < 0).map(c => c.carName).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  
+                  <div style={{ padding: '12px', backgroundColor: '#dcfce7', borderRadius: '6px' }}>
+                    <strong style={{ color: '#059669' }}>💰 Average Earnings: </strong>
+                    <span style={{ color: '#065f46' }}>
+                      {(totalEarnings / sortedStats.length).toLocaleString()} DHS per car
+                    </span>
+                  </div>
+                  
+                  {sortedStats.length > 1 && (
+                    <div style={{ padding: '12px', backgroundColor: '#fef3c7', borderRadius: '6px' }}>
+                      <strong style={{ color: '#d97706' }}>📊 Performance Gap: </strong>
+                      <span style={{ color: '#92400e' }}>
+                        Top performer ({sortedStats[0].carName}) earns {((sortedStats[0].netEarnings / sortedStats[sortedStats.length - 1].netEarnings) * 100).toFixed(0)}% more than lowest performer
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {sortedStats[0] && (
+                    <>
+                      <div style={{ padding: '12px', backgroundColor: sortedStats[0].netEarnings >= 0 ? '#dcfce7' : '#fee2e2', borderRadius: '6px' }}>
+                        <strong style={{ color: sortedStats[0].netEarnings >= 0 ? '#059669' : '#dc2626' }}>
+                          {sortedStats[0].netEarnings >= 0 ? '✅ Profitable' : '⚠️ Operating at Loss'}
+                        </strong>
+                        <span style={{ color: sortedStats[0].netEarnings >= 0 ? '#065f46' : '#991b1b', display: 'block', marginTop: '5px' }}>
+                          This car has {sortedStats[0].netEarnings >= 0 ? 'earned' : 'lost'} {Math.abs(sortedStats[0].netEarnings).toLocaleString()} DHS
+                          {selectedAnalyticsYear !== 'all' ? ` in ${selectedAnalyticsYear}` : ' overall'}
+                        </span>
+                      </div>
+                      
+                      {sortedStats[0].rentalDays > 0 && (
+                        <div style={{ padding: '12px', backgroundColor: '#e0e7ff', borderRadius: '6px' }}>
+                          <strong style={{ color: '#3730a3' }}>📈 Daily Performance: </strong>
+                          <span style={{ color: '#312e81' }}>
+                            Earning {(sortedStats[0].netEarnings / sortedStats[0].rentalDays).toFixed(0)} DHS per rental day
+                          </span>
+                        </div>
+                      )}
+                      
+                      {sortedStats[0].totalRevenue > 0 && (
+                        <div style={{ padding: '12px', backgroundColor: '#fef3c7', borderRadius: '6px' }}>
+                          <strong style={{ color: '#d97706' }}>💵 Profit Margin: </strong>
+                          <span style={{ color: '#92400e' }}>
+                            {((sortedStats[0].netEarnings / sortedStats[0].totalRevenue) * 100).toFixed(1)}% profit margin
+                            {sortedStats[0].netEarnings < 0 && ' (negative - reducing expenses recommended)'}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        )}
+        </div>
+      );
+    })()}
+  </div>
+)}
        {/* Charges View */}
 {showCharges && !showChargeForm && (
   <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
@@ -4203,6 +6191,7 @@ const allBookings = [
               <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Description</th>
               <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Category</th>
               <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Car</th>
+			  <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Remarks</th>
               <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Amount</th>
               <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Remarks</th>
               <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Actions</th>
@@ -4480,7 +6469,75 @@ const allBookings = [
         </button>
       </div>
     </div>
-
+{/* Alert Section for Expiring Documents */}
+    {(() => {
+      const today = new Date();
+      const sevenDaysFromNow = new Date();
+      sevenDaysFromNow.setDate(today.getDate() + 7);
+      
+      const criticalDocs = documents.filter(doc => {
+        const endDate = new Date(doc.end_date);
+        const daysUntil = Math.ceil((endDate - today) / (1000 * 60 * 60 * 24));
+        return daysUntil >= 0 && daysUntil <= 2;
+      });
+      
+      const warningDocs = documents.filter(doc => {
+        const endDate = new Date(doc.end_date);
+        const daysUntil = Math.ceil((endDate - today) / (1000 * 60 * 60 * 24));
+        return daysUntil >= 3 && daysUntil <= 7;
+      });
+      
+      const expiredDocs = documents.filter(doc => {
+        const endDate = new Date(doc.end_date);
+        return endDate < today;
+      });
+      
+      if (expiredDocs.length > 0 || criticalDocs.length > 0 || warningDocs.length > 0) {
+        return (
+          <div style={{ marginBottom: '20px' }}>
+            {expiredDocs.length > 0 && (
+              <div style={{ backgroundColor: '#fecaca', border: '2px solid #dc2626', borderRadius: '8px', padding: '15px', marginBottom: '10px' }}>
+                <h4 style={{ color: '#991b1b', margin: '0 0 10px 0' }}>
+                  🚨 EXPIRED DOCUMENTS ({expiredDocs.length})
+                </h4>
+                {expiredDocs.map(doc => (
+                  <div key={doc.id} style={{ fontSize: '14px', color: '#991b1b', marginBottom: '5px' }}>
+                    • {doc.car_name} - {doc.document_type} (Expired: {formatDate(doc.end_date)})
+                  </div>
+                ))}
+              </div>
+            )}
+            
+            {criticalDocs.length > 0 && (
+              <div style={{ backgroundColor: '#fee2e2', border: '2px solid #ef4444', borderRadius: '8px', padding: '15px', marginBottom: '10px' }}>
+                <h4 style={{ color: '#dc2626', margin: '0 0 10px 0' }}>
+                  ⚠️ EXPIRING IN 0-2 DAYS ({criticalDocs.length})
+                </h4>
+                {criticalDocs.map(doc => (
+                  <div key={doc.id} style={{ fontSize: '14px', color: '#dc2626', marginBottom: '5px' }}>
+                    • {doc.car_name} - {doc.document_type} (Expires: {formatDate(doc.end_date)})
+                  </div>
+                ))}
+              </div>
+            )}
+            
+            {warningDocs.length > 0 && (
+              <div style={{ backgroundColor: '#fef3c7', border: '2px solid #f59e0b', borderRadius: '8px', padding: '15px' }}>
+                <h4 style={{ color: '#d97706', margin: '0 0 10px 0' }}>
+                  ⚠️ EXPIRING IN 3-7 DAYS ({warningDocs.length})
+                </h4>
+                {warningDocs.map(doc => (
+                  <div key={doc.id} style={{ fontSize: '14px', color: '#92400e', marginBottom: '5px' }}>
+                    • {doc.car_name} - {doc.document_type} (Expires: {formatDate(doc.end_date)})
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      }
+      return null;
+    })()}
     {/* Alert Section for Expiring/Expired Documents */}
     {(() => {
       const expiring = getExpiringDocuments();
@@ -4545,10 +6602,30 @@ const allBookings = [
             </tr>
           </thead>
           <tbody>
-            {documents.map((document, index) => {
+            {[...documents].sort((a, b) => a.car_name.localeCompare(b.car_name)).map((document, index) => {
               const statusInfo = getDocumentStatus(document.end_date);
+              
+              // Calculate row color based on expiration
+              const today = new Date();
+              const endDate = new Date(document.end_date);
+              const daysUntilExpiry = Math.ceil((endDate - today) / (1000 * 60 * 60 * 24));
+              
+              let bgColor = '#ffffff'; // Default
+              
+              if (daysUntilExpiry < 0) {
+                bgColor = '#fecaca'; // Expired - Dark red
+              } else if (daysUntilExpiry >= 0 && daysUntilExpiry <= 2) {
+                bgColor = '#fee2e2'; // 0-2 days - RED
+              } else if (daysUntilExpiry >= 3 && daysUntilExpiry <= 7) {
+                bgColor = '#fef3c7'; // 3-7 days - YELLOW
+              } else if (index % 2 === 0) {
+                bgColor = '#ffffff';
+              } else {
+                bgColor = '#f9fafb';
+              }
+              
               return (
-                <tr key={document.id} style={{ backgroundColor: index % 2 === 0 ? '#ffffff' : '#f9fafb' }}>
+                <tr key={document.id} style={{ backgroundColor: bgColor, transition: 'background-color 0.3s ease' }}>
                   <td style={{ padding: '12px', border: '1px solid #d1d5db', fontWeight: 'bold' }}>
                     {document.car_name}
                   </td>
@@ -5148,8 +7225,435 @@ const allBookings = [
     </div>
   </div>
 )}
+{/* Invoice Edit Form */}
+{showInvoiceEditForm && editingInvoice && (
+  <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <h2 style={{ margin: 0, color: '#1e3a8a' }}>
+        ✏️ Modifier Facture N° {editingInvoice.invoice_number}
+      </h2>
+      <button
+        onClick={() => {
+          setShowInvoiceEditForm(false);
+          setEditingInvoice(null);
+          setShowInvoices(true);
+        }}
+        style={{
+          backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
+          borderRadius: '5px', cursor: 'pointer'
+        }}
+      >
+        ✕ Annuler
+      </button>
+    </div>
+
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px' }}>
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          N° Facture
+        </label>
+        <input
+          type="text"
+          value={invoiceEditFormData.invoice_number}
+          disabled
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px', backgroundColor: '#f3f4f6', color: '#6b7280'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Nom du Client
+        </label>
+        <input
+          type="text"
+          value={invoiceEditFormData.client_name}
+          onChange={(e) => setInvoiceEditFormData(prev => ({...prev, client_name: e.target.value}))}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Téléphone
+        </label>
+        <input
+          type="tel"
+          value={invoiceEditFormData.client_phone}
+          onChange={(e) => setInvoiceEditFormData(prev => ({...prev, client_phone: e.target.value}))}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Véhicule
+        </label>
+        <input
+          type="text"
+          value={invoiceEditFormData.car_name}
+          onChange={(e) => setInvoiceEditFormData(prev => ({...prev, car_name: e.target.value}))}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Immatriculation
+        </label>
+        <input
+          type="text"
+          value={invoiceEditFormData.plate_number}
+          onChange={(e) => setInvoiceEditFormData(prev => ({...prev, plate_number: e.target.value}))}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Date Début
+        </label>
+        <input
+          type="date"
+          value={invoiceEditFormData.start_date}
+          onChange={(e) => {
+            const newStartDate = e.target.value;
+            const rentalDays = Math.ceil((new Date(invoiceEditFormData.end_date) - new Date(newStartDate)) / (1000 * 60 * 60 * 24));
+            setInvoiceEditFormData(prev => ({
+              ...prev, 
+              start_date: newStartDate,
+              rental_days: rentalDays,
+              subtotal: (rentalDays * prev.price_per_day) / 1.20,
+              tva_amount: (rentalDays * prev.price_per_day) - ((rentalDays * prev.price_per_day) / 1.20),
+              total_amount: rentalDays * prev.price_per_day
+            }));
+          }}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Date Fin
+        </label>
+        <input
+          type="date"
+          value={invoiceEditFormData.end_date}
+          onChange={(e) => {
+            const newEndDate = e.target.value;
+            const rentalDays = Math.ceil((new Date(newEndDate) - new Date(invoiceEditFormData.start_date)) / (1000 * 60 * 60 * 24));
+            setInvoiceEditFormData(prev => ({
+              ...prev, 
+              end_date: newEndDate,
+              rental_days: rentalDays,
+              subtotal: (rentalDays * prev.price_per_day) / 1.20,
+              tva_amount: (rentalDays * prev.price_per_day) - ((rentalDays * prev.price_per_day) / 1.20),
+              total_amount: rentalDays * prev.price_per_day
+            }));
+          }}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Jours de Location
+        </label>
+        <input
+          type="number"
+          value={invoiceEditFormData.rental_days}
+          disabled
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px', backgroundColor: '#f3f4f6', color: '#6b7280'
+          }}
+        />
+      </div>
+
+      <div>
+        <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
+          Prix/Jour (DHS)
+        </label>
+        <input
+          type="number"
+          value={invoiceEditFormData.price_per_day}
+          onChange={(e) => {
+            const newPricePerDay = parseFloat(e.target.value) || 0;
+            const totalWithTVA = invoiceEditFormData.rental_days * newPricePerDay;
+            const subtotal = totalWithTVA / 1.20;
+            const tvaAmount = totalWithTVA - subtotal;
+            
+            setInvoiceEditFormData(prev => ({
+              ...prev, 
+              price_per_day: newPricePerDay,
+              subtotal: subtotal,
+              tva_amount: tvaAmount,
+              total_amount: totalWithTVA
+            }));
+          }}
+          style={{
+            width: '100%', padding: '10px', border: '1px solid #d1d5db', borderRadius: '5px',
+            fontSize: '14px'
+          }}
+        />
+      </div>
+
+      <div style={{ gridColumn: '1 / -1', backgroundColor: '#f0f9ff', padding: '15px', borderRadius: '8px', border: '1px solid #0ea5e9' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '15px' }}>
+          <div>
+            <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#0369a1' }}>
+              Sous-total HT
+            </label>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#374151' }}>
+              {invoiceEditFormData.subtotal.toFixed(2)} DHS
+            </div>
+          </div>
+          <div>
+            <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#d97706' }}>
+              TVA (20%)
+            </label>
+            <div style={{ fontSize: '18px', fontWeight: 'bold', color: '#d97706' }}>
+              {invoiceEditFormData.tva_amount.toFixed(2)} DHS
+            </div>
+          </div>
+          <div>
+            <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#059669' }}>
+              Total TTC
+            </label>
+            <div style={{ fontSize: '20px', fontWeight: 'bold', color: '#059669' }}>
+              {invoiceEditFormData.total_amount.toFixed(2)} DHS
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div style={{ marginTop: '20px', textAlign: 'center', display: 'flex', gap: '10px', justifyContent: 'center' }}>
+      <button
+        onClick={async () => {
+          const updated = await updateInvoice(editingInvoice.id, {
+            client_name: invoiceEditFormData.client_name,
+            client_phone: invoiceEditFormData.client_phone,
+            car_name: invoiceEditFormData.car_name,
+            plate_number: invoiceEditFormData.plate_number,
+            start_date: invoiceEditFormData.start_date,
+            end_date: invoiceEditFormData.end_date,
+            rental_days: invoiceEditFormData.rental_days,
+            price_per_day: invoiceEditFormData.price_per_day,
+            subtotal: invoiceEditFormData.subtotal,
+            tva_amount: invoiceEditFormData.tva_amount,
+            total_amount: invoiceEditFormData.total_amount
+          });
+          
+          if (updated) {
+            alert('✅ Facture mise à jour avec succès!');
+            await loadInvoices();
+            setShowInvoiceEditForm(false);
+            setEditingInvoice(null);
+            setShowInvoices(true);
+          }
+        }}
+        disabled={loading}
+        style={{
+          backgroundColor: '#10b981', color: 'white', border: 'none', padding: '12px 30px',
+          borderRadius: '5px', cursor: loading ? 'not-allowed' : 'pointer', fontSize: '16px',
+          fontWeight: 'bold', opacity: loading ? 0.7 : 1
+        }}
+      >
+        {loading ? '⏳ Mise à jour...' : '✅ Enregistrer les modifications'}
+      </button>
+      
+      <button
+        onClick={() => {
+          setShowInvoiceEditForm(false);
+          setEditingInvoice(null);
+          setShowInvoices(true);
+        }}
+        style={{
+          backgroundColor: '#6b7280', color: 'white', border: 'none', padding: '12px 30px',
+          borderRadius: '5px', cursor: 'pointer', fontSize: '16px', fontWeight: 'bold'
+        }}
+      >
+        Annuler
+      </button>
+    </div>
+  </div>
+)}
+{/* Invoice History */}
+{showInvoices && (
+  <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <h2 style={{ margin: 0, color: '#1e3a8a' }}>🧾 Historique des Factures ({invoices.length})</h2>
+      <button
+        onClick={() => setShowInvoices(false)}
+        style={{
+          backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '8px 16px',
+          borderRadius: '5px', cursor: 'pointer'
+        }}
+      >
+        ✕ Close
+      </button>
+    </div>
+
+    {invoices.length === 0 ? (
+      <div style={{ textAlign: 'center', padding: '40px', color: '#6b7280' }}>
+        <div style={{ fontSize: '48px', marginBottom: '10px' }}>🧾</div>
+        <p>Aucune facture trouvée.</p>
+      </div>
+    ) : (
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+          <thead>
+  <tr style={{ backgroundColor: '#f3f4f6' }}>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>N° Facture</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Date</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Client</th>
+    <th style={{ padding: '12px', textAlign: 'left', border: '1px solid #d1d5db' }}>Véhicule</th>
+    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Jours</th>
+    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Sous-total HT</th>
+    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>TVA (20%)</th>
+    <th style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>Total TTC</th>
+    <th style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>Actions</th>
+  </tr>
+</thead>
+          <tbody>
+  {(() => {
+    // Remove duplicates by invoice_number
+    const uniqueInvoices = [];
+    const seen = new Set();
+    
+    invoices.forEach(invoice => {
+      if (!seen.has(invoice.invoice_number)) {
+        seen.add(invoice.invoice_number);
+        uniqueInvoices.push(invoice);
+      }
+    });
+    
+    return uniqueInvoices.map((invoice, index) => (
+      <tr key={invoice.id} style={{ backgroundColor: index % 2 === 0 ? '#ffffff' : '#f9fafb' }}>
+  <td style={{ padding: '12px', border: '1px solid #d1d5db', fontWeight: 'bold', color: '#8b5cf6' }}>
+    {invoice.invoice_number}
+  </td>
+  <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
+    {new Date(invoice.created_at).toLocaleDateString('fr-FR')}
+  </td>
+  <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
+    {invoice.client_name}
+    {invoice.client_phone && (
+      <div style={{ fontSize: '12px', color: '#6b7280' }}>
+        📞 {invoice.client_phone}
+      </div>
+    )}
+  </td>
+  <td style={{ padding: '12px', border: '1px solid #d1d5db' }}>
+    {invoice.car_name}
+  </td>
+  <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db' }}>
+    {invoice.rental_days}
+  </td>
+  <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', color: '#6b7280' }}>
+    {invoice.subtotal?.toFixed(2) || '0.00'} DHS
+  </td>
+  <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', color: '#d97706' }}>
+    {invoice.tva_amount?.toFixed(2) || '0.00'} DHS
+  </td>
+  <td style={{ padding: '12px', textAlign: 'right', border: '1px solid #d1d5db', fontWeight: 'bold', color: '#059669' }}>
+    {invoice.total_amount?.toFixed(2) || '0.00'} DHS
+  </td>
+  <td style={{ padding: '12px', textAlign: 'center', border: '1px solid #d1d5db' }}>
+          <div style={{ display: 'flex', gap: '5px', justifyContent: 'center' }}>
+            <button
+  onClick={() => {
+    setInvoiceEditFormData({
+      invoice_number: invoice.invoice_number,
+      client_name: invoice.client_name,
+      client_phone: invoice.client_phone || '',
+      car_name: invoice.car_name,
+      plate_number: invoice.plate_number || '',
+      start_date: invoice.start_date,
+      end_date: invoice.end_date,
+      rental_days: invoice.rental_days,
+      price_per_day: invoice.price_per_day,
+      subtotal: invoice.subtotal,
+      tva_amount: invoice.tva_amount,
+      total_amount: invoice.total_amount
+    });
+    setEditingInvoice(invoice);
+    setShowInvoiceEditForm(true);
+    setShowInvoices(false);
+  }}
+  style={{
+    backgroundColor: '#3b82f6', color: 'white', border: 'none', padding: '5px 10px',
+    borderRadius: '3px', cursor: 'pointer', fontSize: '12px', marginRight: '5px'
+  }}
+>
+  ✏️ Modifier
+</button>
+			<button
+  onClick={() => {
+    reprintInvoiceFromData(invoice);
+  }}
+  style={{
+    backgroundColor: '#8b5cf6', color: 'white', border: 'none', padding: '5px 10px',
+    borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
+  }}
+>
+  🖨️ Réimprimer
+</button>
+            <button
+              onClick={async () => {
+                if (window.confirm('Supprimer cette facture?')) {
+                  const { error } = await supabase
+                    .from('invoices')
+                    .delete()
+                    .eq('id', invoice.id);
+                  
+                  if (!error) {
+                    alert('Facture supprimée!');
+                    await loadInvoices();
+                  }
+                }
+              }}
+              style={{
+                backgroundColor: '#ef4444', color: 'white', border: 'none', padding: '5px 10px',
+                borderRadius: '3px', cursor: 'pointer', fontSize: '12px'
+              }}
+            >
+              🗑️ Supprimer
+            </button>
+          </div>
+        </td>
+      </tr>
+    ));
+  })()}
+</tbody>
+        </table>
+      </div>
+    )}
+  </div>
+)}
 {/* Car Grid - Main View */}
-{!showBookingForm && !showReservations && !showClients && !showClientForm && !showFreePeriods && !showStats && !showCharges && !showChargeForm && !showCarManagement && !showCarForm && !showDocuments && !showDocumentForm && !showOilChanges && !showOilChangeForm && (          <>
+{!showBookingForm && !showReservations && !showClients && !showClientForm && !showFreePeriods && !showStats && !showCharges && !showChargeForm && !showCarManagement && !showCarForm && !showDocuments && !showDocumentForm && !showOilChanges && !showOilChangeForm && !showInvoices && !showInvoiceEditForm && (          <>
             {/* Filter Section */}
             <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', marginBottom: '20px' }}>
               <h3 style={{ margin: '0 0 15px 0', color: '#1e3a8a' }}>🔍 Filter Available Cars</h3>
@@ -5357,7 +7861,64 @@ const allBookings = [
                 ✕ Cancel
               </button>
             </div>
-
+{/* Car Selection - Only show when editing */}
+            {editingReservation && (
+              <div style={{ marginBottom: '20px', padding: '15px', backgroundColor: '#f0f9ff', borderRadius: '8px', border: '1px solid #0ea5e9' }}>
+                <label style={{ display: 'block', marginBottom: '10px', fontWeight: 'bold', color: '#0369a1' }}>
+                  🚗 Change Car (Current: {selectedCar.name})
+                </label>
+                <select
+                  value={selectedCar.id}
+                  onChange={(e) => {
+                    const newCarId = parseInt(e.target.value);
+                    const newCar = cars.find(c => c.id === newCarId);
+                    
+                    if (!newCar) return;
+                    
+                    // Check if the new car is available for these dates
+                    const isAvailable = !checkDateConflict(
+                      selectedDates.start, 
+                      selectedDates.end, 
+                      newCarId, 
+                      editingReservation.id
+                    );
+                    
+                    if (!isAvailable) {
+                      alert(`❌ ${newCar.name} is not available for the period ${formatDate(selectedDates.start)} to ${formatDate(selectedDates.end)}.\n\nPlease choose:\n• A different car\n• Different dates`);
+                      return;
+                    }
+                    
+                    // Car is available - change it
+                    setSelectedCar(newCar);
+                    setCustomPrice(newCar.price); // Reset to new car's default price
+                    alert(`✅ Car changed to ${newCar.name}`);
+                  }}
+                  style={{
+                    width: '100%', padding: '10px', border: '1px solid #0ea5e9', borderRadius: '5px',
+                    fontSize: '14px', fontWeight: 'bold', backgroundColor: 'white'
+                  }}
+                >
+                  {cars.map(car => {
+                    // Check if this car is available for the selected dates
+                    const isAvailable = car.id === selectedCar.id || !checkDateConflict(
+                      selectedDates.start, 
+                      selectedDates.end, 
+                      car.id, 
+                      editingReservation.id
+                    );
+                    
+                    return (
+                      <option key={car.id} value={car.id} disabled={!isAvailable}>
+                        {car.name} - {car.price} DHS/day {!isAvailable ? '(Not Available ❌)' : car.id === selectedCar.id ? '(Current)' : '(Available ✅)'}
+                      </option>
+                    );
+                  })}
+                </select>
+                <div style={{ fontSize: '12px', color: '#0369a1', marginTop: '8px' }}>
+                  💡 Only cars available for your selected dates are shown. Unavailable cars are disabled.
+                </div>
+              </div>
+            )}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '15px', marginBottom: '20px' }}>
               <div>
                 <label style={{ display: 'block', marginBottom: '5px', fontWeight: 'bold', color: '#374151' }}>
